@@ -317,6 +317,42 @@ func TestCapabilities_ParsesBareMap(t *testing.T) {
 	}
 }
 
+// Contract (kata c38p): decode the exact body the current backend returns.
+// Source of truth: confab-web backend/internal/api/capabilities.go
+// (capabilitiesResponse). If either side renames a JSON key, this fails.
+func TestCapabilities_DecodesBackendContractBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"workflow_files":true,"workflow_journal":true,"opencode_subagents":true,"session_list":true}`))
+	}))
+	defer server.Close()
+
+	caps, err := mustNewTestClient(t, server.URL).Capabilities()
+	if err != nil {
+		t.Fatalf("Capabilities: %v", err)
+	}
+	want := Capabilities{WorkflowFiles: true, WorkflowJournal: true, OpencodeSubagents: true, SessionList: true}
+	if caps != want {
+		t.Errorf("backend contract body decoded to %+v, want %+v", caps, want)
+	}
+}
+
+// Spec (kata c38p): the backend never advertised opencode_subagent_files, so
+// that key must not enable OpenCode subagent uploads (no compat shim).
+func TestCapabilities_IgnoresStaleOpencodeSubagentFilesKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"opencode_subagent_files":true}`))
+	}))
+	defer server.Close()
+
+	caps, err := mustNewTestClient(t, server.URL).Capabilities()
+	if err != nil {
+		t.Fatalf("Capabilities: %v", err)
+	}
+	if caps.OpencodeSubagents {
+		t.Error("opencode_subagent_files enabled OpenCode subagent uploads; only opencode_subagents may")
+	}
+}
+
 // Spec: an absent field defaults to false (default-missing-to-false rule).
 func TestCapabilities_MissingFieldDefaultsFalse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

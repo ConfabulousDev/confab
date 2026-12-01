@@ -568,7 +568,7 @@ func (e *Engine) OpencodeChildFilesAllowed() bool {
 	if !ok {
 		return false
 	}
-	return caps.OpencodeSubagentFiles
+	return caps.OpencodeSubagents
 }
 
 // workflowFileTypeAllowed reports whether a workflow file of the given

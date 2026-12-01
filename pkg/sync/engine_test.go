@@ -2206,7 +2206,7 @@ func (f *fakeDescendantRegistrar) RegisterOpencodeChild(childID, localPath strin
 func TestEngine_SetDescendantRegistrar_OverridesDefault(t *testing.T) {
 	t.Helper()
 	mock := newMockBackend(t)
-	mock.caps = &Capabilities{OpencodeSubagentFiles: true}
+	mock.caps = &Capabilities{OpencodeSubagents: true}
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
@@ -2245,7 +2245,7 @@ func TestEngine_SetDescendantRegistrar_OverridesDefault(t *testing.T) {
 // failures are not cached.
 func TestEngine_OpencodeChildFilesAllowed_CachesDefinitiveAnswers(t *testing.T) {
 	mock := newMockBackend(t)
-	mock.caps = &Capabilities{OpencodeSubagentFiles: true}
+	mock.caps = &Capabilities{OpencodeSubagents: true}
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
@@ -2277,7 +2277,7 @@ func TestEngine_OpencodeChildFilesAllowed_CachesDefinitiveAnswers(t *testing.T) 
 // regardless of how many times it's called.
 func TestEngine_OpencodeChildFilesAllowed_GatesOffWhenCapabilityFalse(t *testing.T) {
 	mock := newMockBackend(t)
-	mock.caps = &Capabilities{OpencodeSubagentFiles: false}
+	mock.caps = &Capabilities{OpencodeSubagents: false}
 	server := httptest.NewServer(mock)
 	defer server.Close()
 

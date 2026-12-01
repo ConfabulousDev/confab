@@ -138,6 +138,8 @@ func (c *Client) Init(providerName, externalID, transcriptPath string, metadata 
 // response body of GET /api/v1/capabilities IS this map (no outer wrapper).
 // Absent fields default to false (zero value), so a backend that omits a
 // field — or the whole endpoint (404) — is treated as not supporting it.
+// JSON keys must match confab-web backend/internal/api/capabilities.go
+// (capabilitiesResponse); TestCapabilities_DecodesBackendContractBody pins them.
 type Capabilities struct {
 	// WorkflowFiles reports that the backend resolves path-encoded workflow
 	// subagent file_names (subagents/workflows/<runId>/agent-<id>.jsonl).
@@ -145,10 +147,10 @@ type Capabilities struct {
 	// WorkflowJournal reports that the backend accepts the workflow_journal
 	// file_type (subagents/workflows/<runId>/journal.jsonl).
 	WorkflowJournal bool `json:"workflow_journal"`
-	// OpencodeSubagentFiles reports that the backend resolves path-encoded
+	// OpencodeSubagents reports that the backend resolves path-encoded
 	// OpenCode subagent file_names (opencode/<child-id>/messages.jsonl) and
 	// stitches them into the root session's analytics (CF-538/CF-539).
-	OpencodeSubagentFiles bool `json:"opencode_subagent_files"`
+	OpencodeSubagents bool `json:"opencode_subagents"`
 	// SessionList reports that the backend serves GET /api/v1/sessions/owned,
 	// the API-key listing of the caller's own sessions (confab-web e6e0).
 	// `confab list` joins backend sessions in only when this is true.

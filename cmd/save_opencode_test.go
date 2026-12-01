@@ -37,7 +37,7 @@ func setupOpencodeSaveEnv(t *testing.T, backendURL string) *opencodetest.Builder
 // capsResponder is a tiny enum for which capability flags the mock backend
 // advertises on /api/v1/capabilities.
 type capsResponder struct {
-	opencodeSubagentFiles bool
+	opencodeSubagents bool
 }
 
 // opencodeSaveBackend extends saveTestBackend with a capabilities endpoint so
@@ -50,7 +50,7 @@ type opencodeSaveBackend struct {
 func (b *opencodeSaveBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/api/v1/capabilities" {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"opencode_subagent_files":` + boolJSON(b.caps.opencodeSubagentFiles) + `}`))
+		_, _ = w.Write([]byte(`{"opencode_subagents":` + boolJSON(b.caps.opencodeSubagents) + `}`))
 		return
 	}
 	b.saveTestBackend.ServeHTTP(w, r)
@@ -66,7 +66,7 @@ func boolJSON(v bool) string {
 // TestSaveOpencode_RootOnly_Uploads asserts a root session with no children
 // materializes and uploads as a single backend session.
 func TestSaveOpencode_RootOnly_Uploads(t *testing.T) {
-	backend := &opencodeSaveBackend{caps: capsResponder{opencodeSubagentFiles: true}}
+	backend := &opencodeSaveBackend{caps: capsResponder{opencodeSubagents: true}}
 	server := httptest.NewServer(backend)
 	defer server.Close()
 
@@ -96,7 +96,7 @@ func TestSaveOpencode_RootOnly_Uploads(t *testing.T) {
 // TestSaveOpencode_RootWithChildren_UploadsTree asserts root + descendants are
 // materialized and uploaded as agent sidechains (full parity with live capture).
 func TestSaveOpencode_RootWithChildren_UploadsTree(t *testing.T) {
-	backend := &opencodeSaveBackend{caps: capsResponder{opencodeSubagentFiles: true}}
+	backend := &opencodeSaveBackend{caps: capsResponder{opencodeSubagents: true}}
 	server := httptest.NewServer(backend)
 	defer server.Close()
 
@@ -129,7 +129,7 @@ func TestSaveOpencode_RootWithChildren_UploadsTree(t *testing.T) {
 // TestSaveOpencode_ChildID_ResolvesToRoot asserts saving a descendant id walks
 // to the root and uploads the whole tree under the root session.
 func TestSaveOpencode_ChildID_ResolvesToRoot(t *testing.T) {
-	backend := &opencodeSaveBackend{caps: capsResponder{opencodeSubagentFiles: true}}
+	backend := &opencodeSaveBackend{caps: capsResponder{opencodeSubagents: true}}
 	server := httptest.NewServer(backend)
 	defer server.Close()
 
@@ -156,10 +156,10 @@ func TestSaveOpencode_ChildID_ResolvesToRoot(t *testing.T) {
 }
 
 // TestSaveOpencode_CapabilityOff_RootOnly asserts that when the backend does
-// NOT advertise opencode_subagent_files, only the root uploads (children are
+// NOT advertise opencode_subagents, only the root uploads (children are
 // gated off — same rule the daemon honors).
 func TestSaveOpencode_CapabilityOff_RootOnly(t *testing.T) {
-	backend := &opencodeSaveBackend{caps: capsResponder{opencodeSubagentFiles: false}}
+	backend := &opencodeSaveBackend{caps: capsResponder{opencodeSubagents: false}}
 	server := httptest.NewServer(backend)
 	defer server.Close()
 
