@@ -228,18 +228,24 @@ func TestCodexHook_EdgeRaceWithRetry_EdgeAppearsMidWait_RoutesCorrectly(t *testi
 	origSpawn := spawnDaemonFunc
 	defer func() { spawnDaemonFunc = origSpawn }()
 
-	// Keep the delay short and the retry budget generous enough for loaded CI
-	// runners. The test still proves that the first no-edge lookup retries.
-	provider.SetWalkUpRetryForTest(10, 25*time.Millisecond)
+	provider.SetWalkUpRetryForTest(10, time.Millisecond)
 	defer provider.ResetWalkUpRetryForTest()
 
 	fixture, _ := setupCodexHookEnv(t)
 	root := fixture.AddRoot("root-fff")
-	// Subagent thread row exists, but the parent edge is inserted with delay
-	// to simulate the spawn-vs-edge race.
+	// Subagent thread row exists, but the parent edge is committed only
+	// before the first retry, so the initial lookup misses it (the
+	// spawn-vs-edge race). Driving the insert from the retry loop instead of
+	// a timer keeps this deterministic on loaded runners (kata byhh).
 	subOpts := codextest.SubagentOpts{AgentRole: "lagged", ThreadSource: "agent"}
 	child := fixture.AddSubagentNoEdge(t, "child-fff", subOpts)
-	fixture.InsertEdgeLater(root.ThreadUUID(), child.ThreadUUID(), 10*time.Millisecond)
+	var retries []int
+	provider.SetWalkUpBeforeRetryHookForTest(func(attempt int) {
+		retries = append(retries, attempt)
+		if attempt == 2 {
+			fixture.InsertEdge(root.ThreadUUID(), child.ThreadUUID())
+		}
+	})
 
 	var captured *daemonLaunchInput
 	spawnDaemonFunc = func(launch *daemonLaunchInput) error {
@@ -257,6 +263,9 @@ func TestCodexHook_EdgeRaceWithRetry_EdgeAppearsMidWait_RoutesCorrectly(t *testi
 	if captured.ExternalID != root.ThreadUUID() {
 		t.Errorf("session = %q, want root %q after edge race resolved",
 			captured.ExternalID, root.ThreadUUID())
+	}
+	if len(retries) != 1 || retries[0] != 2 {
+		t.Errorf("retry attempts = %v, want [2] (first lookup missed, first retry found the edge)", retries)
 	}
 }
 

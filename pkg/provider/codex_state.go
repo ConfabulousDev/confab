@@ -84,10 +84,26 @@ func SetWalkUpRetryForTest(attempts int, backoff time.Duration) {
 	walkUpRetryBackoff = backoff
 }
 
-// ResetWalkUpRetryForTest restores production retry defaults.
+// walkUpBeforeRetryHook, when non-nil, runs in lookupParentWithRetry after
+// each backoff and before retry lookup number `attempt` (2..walkUpRetryAttempts).
+// Test-only: it lets tests commit the parent edge deterministically between
+// attempts instead of racing a wall-clock sleep against the retry window.
+// Always nil in production.
+var walkUpBeforeRetryHook func(attempt int)
+
+// SetWalkUpBeforeRetryHookForTest installs fn as the between-attempts hook
+// (see walkUpBeforeRetryHook). fn runs on the goroutine that called
+// WalkUpToRoot. ResetWalkUpRetryForTest clears it.
+func SetWalkUpBeforeRetryHookForTest(fn func(attempt int)) {
+	walkUpBeforeRetryHook = fn
+}
+
+// ResetWalkUpRetryForTest restores production retry defaults and clears the
+// between-attempts hook.
 func ResetWalkUpRetryForTest() {
 	walkUpRetryAttempts = 5
 	walkUpRetryBackoff = 50 * time.Millisecond
+	walkUpBeforeRetryHook = nil
 }
 
 // StateDBPath resolves the path to Codex's local state SQLite DB. Resolution
@@ -289,6 +305,9 @@ func (p Codex) lookupParentWithRetry(ctx context.Context, db *sql.DB, childUUID 
 		case <-ctx.Done():
 			return "", false, attempts - 1, ctx.Err()
 		case <-time.After(walkUpRetryBackoff):
+		}
+		if walkUpBeforeRetryHook != nil {
+			walkUpBeforeRetryHook(attempts)
 		}
 		parent, found, err := p.lookupParent(ctx, db, childUUID)
 		if err != nil {

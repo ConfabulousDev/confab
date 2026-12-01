@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -251,20 +252,26 @@ func TestWalkUpToRoot_MissingThreadInDB_ReturnsFiringThread(t *testing.T) {
 }
 
 func TestWalkUpToRoot_EdgeAppearsAfterRetry_Succeeds(t *testing.T) {
-	tightenRetry(t, 8, 25*time.Millisecond)
+	tightenRetry(t, 8, time.Millisecond)
 
 	f := codextest.NewFixture(t)
 	root := f.AddRoot("root").WithSessionMeta("/")
 	// Insert the threads row for the child immediately (Codex normally
-	// writes this before firing the SessionStart hook), but delay the
-	// thread_spawn_edges insert by ~60ms (covers ~3 retry attempts).
+	// writes this before firing the SessionStart hook), but commit the
+	// thread_spawn_edges row only just before retry attempt 3, so the first
+	// two lookups miss it. Driving the insert from the retry loop (not a
+	// timer) keeps the test deterministic on loaded runners (kata byhh).
 	if _, err := f.DB().Exec(
 		`INSERT INTO threads (id, rollout_path, thread_source) VALUES (?, ?, 'agent')`,
 		"child", filepath.Join(f.SessionsDir, "child.jsonl"),
 	); err != nil {
 		t.Fatalf("insert thread: %v", err)
 	}
-	f.InsertEdgeLater(root.ThreadUUID(), "child", 60*time.Millisecond)
+	attempts := recordRetryAttempts(t, func(attempt int) {
+		if attempt == 3 {
+			f.InsertEdge(root.ThreadUUID(), "child")
+		}
+	})
 
 	got, _, err := provider.Codex{}.WalkUpToRoot("child")
 	if err != nil {
@@ -273,14 +280,19 @@ func TestWalkUpToRoot_EdgeAppearsAfterRetry_Succeeds(t *testing.T) {
 	if got != root.ThreadUUID() {
 		t.Fatalf("rootUUID = %q, want %q (edge appeared mid-retry)", got, root.ThreadUUID())
 	}
+	// Retried after the first miss, and stopped as soon as the edge was found.
+	if want := []int{2, 3}; !slices.Equal(*attempts, want) {
+		t.Fatalf("retry attempts = %v, want %v", *attempts, want)
+	}
 }
 
 func TestWalkUpToRoot_EdgeNeverAppears_FallsBackToFiringThread(t *testing.T) {
-	tightenRetry(t, 5, 10*time.Millisecond) // ~40ms total budget for speed
+	tightenRetry(t, 5, 10*time.Millisecond)
 
 	codextest.NewFixture(t)
 	// "child" has no row and no edge — emulates a hook firing for a thread
 	// whose Codex SQLite state hasn't been written yet (extreme edge race).
+	attempts := recordRetryAttempts(t, nil)
 
 	start := time.Now()
 	got, gotPath, err := provider.Codex{}.WalkUpToRoot("orphan-child")
@@ -294,13 +306,16 @@ func TestWalkUpToRoot_EdgeNeverAppears_FallsBackToFiringThread(t *testing.T) {
 	if gotPath != "" {
 		t.Fatalf("rootRolloutPath = %q, want \"\"", gotPath)
 	}
-	// 4 sleeps × 10ms ≈ 40ms minimum. Cap upper bound generously to
-	// avoid flakes on busy CI.
+	// The whole retry budget is spent, and no more: attempts 2..5.
+	if want := []int{2, 3, 4, 5}; !slices.Equal(*attempts, want) {
+		t.Fatalf("retry attempts = %v, want %v", *attempts, want)
+	}
+	// 4 backoffs × 10ms ≈ 40ms minimum, a floor Go timers guarantee, so this
+	// lower bound cannot flake. No upper bound: the attempt count above
+	// already proves the budget is bounded, and a wall-clock ceiling flakes
+	// on loaded runners (kata byhh).
 	if elapsed < 30*time.Millisecond {
 		t.Fatalf("WalkUpToRoot returned too fast (%s), expected at least ~40ms of retry budget", elapsed)
-	}
-	if elapsed > 500*time.Millisecond {
-		t.Fatalf("WalkUpToRoot took %s, way over the configured retry budget", elapsed)
 	}
 }
 
@@ -502,6 +517,23 @@ func tightenRetry(t *testing.T, attempts int, backoff time.Duration) {
 	t.Helper()
 	provider.SetWalkUpRetryForTest(attempts, backoff)
 	t.Cleanup(func() { provider.ResetWalkUpRetryForTest() })
+}
+
+// recordRetryAttempts installs a WalkUpToRoot between-attempts hook that
+// records each retry attempt number, then calls onAttempt (if non-nil).
+// The hook runs on the goroutine that calls WalkUpToRoot; a t.Cleanup
+// clears it via ResetWalkUpRetryForTest.
+func recordRetryAttempts(t *testing.T, onAttempt func(attempt int)) *[]int {
+	t.Helper()
+	var attempts []int
+	provider.SetWalkUpBeforeRetryHookForTest(func(attempt int) {
+		attempts = append(attempts, attempt)
+		if onAttempt != nil {
+			onAttempt(attempt)
+		}
+	})
+	t.Cleanup(func() { provider.ResetWalkUpRetryForTest() })
+	return &attempts
 }
 
 func itoa(n int) string {
