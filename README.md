@@ -69,12 +69,12 @@ The sync daemon uploads transcript chunks while you work, reducing data loss if 
 # List local sessions (--provider is required: claude-code, codex, opencode, or cursor)
 confab list --provider claude-code
 
-# Filter by duration
-confab list --provider claude-code -d 5d    # Sessions from last 5 days
-confab list --provider claude-code -d 12h   # Sessions from last 12 hours
+# Only sessions active recently (units: w, d, h, m)
+confab list --provider claude-code -s 2w    # Sessions active in the last 2 weeks
+confab list --provider claude-code -s 12h   # Sessions active in the last 12 hours
 ```
 
-Use a listed session ID with `confab save`.
+The ID column shows each session's 8-character ID prefix; pass it as-is to `confab save --provider <name> <id>`.
 
 ### Manual Upload
 

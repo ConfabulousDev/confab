@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -10,38 +11,43 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/provider"
 )
 
-// parseDuration parses a duration string like "5d", "12h", "30m".
-// Returns the duration. If empty string, returns 0 (no filter).
-func parseDuration(s string) (time.Duration, error) {
+// sinceRe matches a --since value: a whole number followed by one unit.
+var sinceRe = regexp.MustCompile(`^(\d+)([wdhm])$`)
+
+// sinceUnits maps each --since unit to its length.
+var sinceUnits = map[string]time.Duration{
+	"w": 7 * 24 * time.Hour,
+	"d": 24 * time.Hour,
+	"h": time.Hour,
+	"m": time.Minute,
+}
+
+// parseSince parses a --since value like "2w", "5d", "12h" or "30m" into the
+// look-back window. An empty string returns 0 (no filter).
+func parseSince(s string) (time.Duration, error) {
 	if s == "" {
 		return 0, nil
 	}
 
-	re := regexp.MustCompile(`^(\d+)([dhm])$`)
-	matches := re.FindStringSubmatch(s)
+	invalid := fmt.Errorf("invalid --since value: %s (use e.g. 2w, 5d, 12h, 30m)", s)
+	matches := sinceRe.FindStringSubmatch(s)
 	if matches == nil {
-		return 0, fmt.Errorf("invalid duration format: %s (use e.g., 5d, 12h, 30m)", s)
+		return 0, invalid
 	}
-
-	value, _ := strconv.Atoi(matches[1])
-	unit := matches[2]
-
-	switch unit {
-	case "d":
-		return time.Duration(value) * 24 * time.Hour, nil
-	case "h":
-		return time.Duration(value) * time.Hour, nil
-	case "m":
-		return time.Duration(value) * time.Minute, nil
-	default:
-		return 0, fmt.Errorf("invalid duration unit: %s", unit)
+	unit := sinceUnits[matches[2]]
+	value, err := strconv.ParseInt(matches[1], 10, 64)
+	// Zero would silently disable the filter; too large overflows Duration.
+	if err != nil || value == 0 || value > math.MaxInt64/int64(unit) {
+		return 0, invalid
 	}
+	return time.Duration(value) * unit, nil
 }
 
-// scanAndFilterSessions returns the provider's sessions, optionally filtered
-// by duration, sorted most-recent first.
-func scanAndFilterSessions(p provider.Provider, durationStr string) ([]provider.SessionInfo, error) {
-	duration, err := parseDuration(durationStr)
+// scanAndFilterSessions returns the provider's sessions, optionally limited to
+// those active (last modified) within the --since window, sorted most-recent
+// first.
+func scanAndFilterSessions(p provider.Provider, since string) ([]provider.SessionInfo, error) {
+	window, err := parseSince(since)
 	if err != nil {
 		return nil, err
 	}
@@ -55,8 +61,8 @@ func scanAndFilterSessions(p provider.Provider, durationStr string) ([]provider.
 		return nil, nil
 	}
 
-	if duration > 0 {
-		cutoff := time.Now().Add(-duration)
+	if window > 0 {
+		cutoff := time.Now().Add(-window)
 		var filtered []provider.SessionInfo
 		for _, s := range sessions {
 			if s.ModTime.After(cutoff) {

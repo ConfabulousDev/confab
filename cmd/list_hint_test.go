@@ -1,6 +1,6 @@
 // ABOUTME: Tests for list's provider-accurate output hints — the "confab save"
-// ABOUTME: suggestion and the no-sessions message must name the actual provider,
-// ABOUTME: not special-case codex (z0rt).
+// ABOUTME: suggestion must name the actual provider for every provider, since
+// ABOUTME: save requires --provider (z0rt, m9mb, ggmt).
 package cmd
 
 import (
@@ -12,8 +12,8 @@ import (
 )
 
 // TestPrintSessionTable_ProviderHint asserts the trailing "confab save" hint
-// names the actual provider (cursor/codex) and stays bare for the default
-// claude-code provider — i.e. no codex-only special-casing.
+// names the actual provider for every provider, claude-code included: save
+// requires --provider, so a bare hint would fail when followed.
 func TestPrintSessionTable_ProviderHint(t *testing.T) {
 	sessions := []provider.SessionInfo{
 		{SessionID: "aaaaaaaa-1111-1111-1111-111111111111", Summary: "x", ModTime: time.Now()},
@@ -22,38 +22,20 @@ func TestPrintSessionTable_ProviderHint(t *testing.T) {
 	cases := []struct {
 		name     string
 		p        provider.Provider
-		wantHint string // the exact provider-flag fragment expected in the save hint
+		wantLine string
 	}{
-		{"claude-code is bare", provider.ClaudeCode{}, ""},
-		{"codex named", provider.Codex{}, "--provider codex "},
-		{"cursor named", provider.Cursor{}, "--provider cursor "},
+		{"claude-code named", provider.ClaudeCode{}, "Use 'confab save --provider claude-code <id>' to upload."},
+		{"codex named", provider.Codex{}, "Use 'confab save --provider codex <id>' to upload."},
+		{"cursor named", provider.Cursor{}, "Use 'confab save --provider cursor <id>' to upload."},
+		{"opencode named", provider.Opencode{}, "Use 'confab save --provider opencode <id>' to upload."},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			out := captureStdout(t, func() { printSessionTable(tc.p, sessions) })
-			wantLine := "Use 'confab save " + tc.wantHint + "<id>' to upload."
-			if !strings.Contains(out, wantLine) {
-				t.Errorf("output missing %q\ngot:\n%s", wantLine, out)
+			if !strings.Contains(out, tc.wantLine) {
+				t.Errorf("output missing %q\ngot:\n%s", tc.wantLine, out)
 			}
 		})
-	}
-}
-
-// TestProviderSaveHint covers the helper directly across all providers.
-func TestProviderSaveHint(t *testing.T) {
-	cases := []struct {
-		p    provider.Provider
-		want string
-	}{
-		{provider.ClaudeCode{}, ""},
-		{provider.Codex{}, "--provider codex "},
-		{provider.Cursor{}, "--provider cursor "},
-		{provider.Opencode{}, "--provider opencode "},
-	}
-	for _, tc := range cases {
-		if got := providerSaveHint(tc.p); got != tc.want {
-			t.Errorf("providerSaveHint(%s) = %q, want %q", tc.p.Name(), got, tc.want)
-		}
 	}
 }
