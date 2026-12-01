@@ -11,7 +11,7 @@ Small shared utility functions and timeout constants.
 ## Functions
 
 - **`TruncateSecret(s, prefixLen, suffixLen)`** — Safely displays secrets as `"sk_live_...3456"`. Returns `"***"` if too short, `"(empty)"` if empty.
-- **`TruncateEnd(s, maxLen)`** — Truncates with `"..."` at the end. Minimum `maxLen` is 4.
+- **`TruncateEnd(s, maxLen)`** — Prepares a string for one table cell: collapses whitespace runs (newlines included) to single spaces, trims, drops other control characters, then keeps at most `maxLen` runes, ending in `"..."` when cut. Counts runes, so it never splits a multi-byte character. Minimum `maxLen` is 4.
 
 ## Constants
 

@@ -36,71 +36,93 @@ func TestFormatDuration(t *testing.T) {
 	}
 }
 
-func TestFormatSessionRow(t *testing.T) {
+// localClaude wraps a Claude SessionInfo as a scanned local session.
+func localClaude(info provider.SessionInfo) localSession {
+	return localSession{Provider: provider.NameClaudeCode, Info: info}
+}
+
+// joinSessions: title precedence is backend title, then local summary, then
+// local first user message; with none the title is empty.
+func TestJoinSessions_TitlePrecedence(t *testing.T) {
 	now := time.Now()
-
+	backendTitle := "Backend title"
 	tests := []struct {
-		name      string
-		session   provider.SessionInfo
-		wantID    string
-		wantTitle string
+		name   string
+		local  provider.SessionInfo
+		remote *ownedSession
+		want   string
 	}{
-		{
-			name: "session with summary",
-			session: provider.SessionInfo{
-				SessionID: "aaaaaaaa-1111-1111-1111-111111111111",
-				Summary:   "Fix authentication bug",
-				ModTime:   now.Add(-2 * time.Hour),
-			},
-			wantID:    "aaaaaaaa",
-			wantTitle: "Fix authentication bug",
-		},
-		{
-			name: "session with first user message only",
-			session: provider.SessionInfo{
-				SessionID:        "bbbbbbbb-2222-2222-2222-222222222222",
-				FirstUserMessage: "Help me refactor",
-				ModTime:          now.Add(-1 * time.Hour),
-			},
-			wantID:    "bbbbbbbb",
-			wantTitle: "Help me refactor",
-		},
-		{
-			name: "session with both - summary takes precedence",
-			session: provider.SessionInfo{
-				SessionID:        "cccccccc-3333-3333-3333-333333333333",
-				Summary:          "The summary",
-				FirstUserMessage: "The user message",
-				ModTime:          now.Add(-30 * time.Minute),
-			},
-			wantID:    "cccccccc",
-			wantTitle: "The summary",
-		},
-		{
-			name: "session without title",
-			session: provider.SessionInfo{
-				SessionID: "dddddddd-4444-4444-4444-444444444444",
-				ModTime:   now.Add(-1 * time.Hour),
-			},
-			wantID:    "dddddddd",
-			wantTitle: "-",
-		},
+		{"backend title wins over local summary",
+			provider.SessionInfo{SessionID: "a", Summary: "Local summary", FirstUserMessage: "msg", ModTime: now},
+			&ownedSession{ID: "x", ExternalID: "a", Provider: "claude-code", Title: &backendTitle, LastActivityAt: now},
+			"Backend title"},
+		{"null backend title falls back to local summary",
+			provider.SessionInfo{SessionID: "a", Summary: "Local summary", FirstUserMessage: "msg", ModTime: now},
+			&ownedSession{ID: "x", ExternalID: "a", Provider: "claude-code", LastActivityAt: now},
+			"Local summary"},
+		{"empty backend title falls back to local first message",
+			provider.SessionInfo{SessionID: "a", FirstUserMessage: "Help me refactor", ModTime: now},
+			&ownedSession{ID: "x", ExternalID: "a", Provider: "claude-code", Title: new(string), LastActivityAt: now},
+			"Help me refactor"},
+		{"local only: summary over first message",
+			provider.SessionInfo{SessionID: "a", Summary: "The summary", FirstUserMessage: "The user message", ModTime: now},
+			nil, "The summary"},
+		{"local only: no title is empty",
+			provider.SessionInfo{SessionID: "a", ModTime: now},
+			nil, ""},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			id, title, activity := formatSessionRow(tt.session)
-
-			if id != tt.wantID {
-				t.Errorf("ID column must be the bare 8-char prefix %q (no \"...\"), got %q", tt.wantID, id)
+			var remote []ownedSession
+			if tt.remote != nil {
+				remote = []ownedSession{*tt.remote}
 			}
-			if title != tt.wantTitle {
-				t.Errorf("Expected title %q, got %q", tt.wantTitle, title)
+			rows := joinSessions([]localSession{localClaude(tt.local)}, remote)
+			if len(rows) != 1 {
+				t.Fatalf("want 1 joined row, got %d: %+v", len(rows), rows)
 			}
-			if activity == "" {
-				t.Error("Expected activity to be non-empty")
+			if rows[0].Title != tt.want {
+				t.Errorf("title = %q, want %q", rows[0].Title, tt.want)
 			}
 		})
+	}
+}
+
+// joinSessions is a full outer join on (provider, external_id), sorted by
+// the later of local and backend activity, most recent first.
+func TestJoinSessions_OuterJoinSortedByLatestActivity(t *testing.T) {
+	now := time.Now()
+	local := []localSession{
+		localClaude(provider.SessionInfo{SessionID: "matched", ModTime: now.Add(-10 * time.Hour)}),
+		localClaude(provider.SessionInfo{SessionID: "local-only", ModTime: now.Add(-1 * time.Hour)}),
+		{Provider: provider.NameCodex, Info: provider.SessionInfo{SessionID: "same-id", ModTime: now.Add(-5 * time.Hour)}},
+	}
+	remote := []ownedSession{
+		{ID: "confab-matched", ExternalID: "matched", Provider: "claude-code", LastActivityAt: now.Add(-30 * time.Minute)},
+		{ID: "confab-remote", ExternalID: "remote-only", Provider: "cursor", LastActivityAt: now.Add(-3 * time.Hour)},
+		{ID: "confab-other-provider", ExternalID: "same-id", Provider: "claude-code", LastActivityAt: now.Add(-20 * time.Hour)},
+	}
+	rows := joinSessions(local, remote)
+
+	type got struct{ provider, local, confab string }
+	want := []got{
+		{"claude-code", "matched", "confab-matched"}, // backend time (-30m) wins over local (-10h)
+		{"claude-code", "local-only", ""},
+		{"cursor", "", "confab-remote"},
+		{"codex", "same-id", ""}, // same external_id, different provider: no match
+		{"claude-code", "", "confab-other-provider"},
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("want %d rows, got %d: %+v", len(want), len(rows), rows)
+	}
+	for i, w := range want {
+		g := got{rows[i].Provider, rows[i].LocalID, rows[i].ConfabID}
+		if g != w {
+			t.Errorf("row %d = %+v, want %+v", i, g, w)
+		}
+	}
+	if !rows[0].LastActivity.Equal(now.Add(-30 * time.Minute)) {
+		t.Errorf("matched LastActivity = %v, want the later backend time", rows[0].LastActivity)
 	}
 }
 
@@ -252,51 +274,94 @@ func TestParseSince(t *testing.T) {
 	}
 }
 
-// TestShortSessionID pins the list ID column: an 8-char prefix that can be
-// pasted straight into 'confab save', or the whole ID when it is shorter.
-func TestShortSessionID(t *testing.T) {
-	tests := []struct{ in, want string }{
-		{"aaaaaaaa-1111-1111-1111-111111111111", "aaaaaaaa"},
-		{"12345678", "12345678"},
-		{"123456789", "12345678"},
-		{"abc", "abc"},
-		{"", ""},
+// Two backend rows for one local session (a legacy "Claude Code" row and a
+// canonical one both list as claude-code) give two rows, each merging only
+// that backend row with the local session.
+func TestJoinSessions_TwoBackendMatchesStayIndependent(t *testing.T) {
+	now := time.Now()
+	titled := "Titled copy"
+	local := []localSession{localClaude(provider.SessionInfo{SessionID: "s", Summary: "Local", ModTime: now.Add(-5 * time.Hour)})}
+	remote := []ownedSession{
+		{ID: "first", ExternalID: "s", Provider: "claude-code", Title: &titled, LastActivityAt: now.Add(-1 * time.Hour)},
+		{ID: "second", ExternalID: "s", Provider: "claude-code", LastActivityAt: now.Add(-3 * time.Hour)},
 	}
-	for _, tt := range tests {
-		if got := shortSessionID(tt.in); got != tt.want {
-			t.Errorf("shortSessionID(%q) = %q, want %q", tt.in, got, tt.want)
-		}
+	rows := joinSessions(local, remote)
+	if len(rows) != 2 {
+		t.Fatalf("want 2 rows, got %+v", rows)
+	}
+	second := rows[1]
+	if second.ConfabID != "second" || second.LocalID != "s" {
+		t.Fatalf("second row = %+v, want local s joined with backend second", second)
+	}
+	if second.Title != "Local" {
+		t.Errorf("second row must fall back to the local title, not the other backend row's: %q", second.Title)
+	}
+	if !second.LastActivity.Equal(now.Add(-3 * time.Hour)) {
+		t.Errorf("second row LastActivity = %v, want its own backend time", second.LastActivity)
 	}
 }
 
-// TestPrintSessionTable_IDColumnAligned asserts every row's ID fills exactly
-// the 8-wide column under the "ID" header, so the TITLE column lines up.
-func TestPrintSessionTable_IDColumnAligned(t *testing.T) {
-	sessions := []provider.SessionInfo{
-		{SessionID: "aaaaaaaa-1111-1111-1111-111111111111", Summary: "first", ModTime: time.Now()},
-		{SessionID: "bbbbbbbb-2222-2222-2222-222222222222", Summary: "second", ModTime: time.Now()},
+// TestShortSessionID pins list's LOCAL ID width per provider (claude-code 8,
+// cursor 8, codex 12, opencode 20); a shorter ID is shown whole and carries
+// no truncation marker, so it can be pasted into 'confab save'.
+func TestShortSessionID(t *testing.T) {
+	tests := []struct{ provider, in, want string }{
+		{provider.NameClaudeCode, "aaaaaaaa-1111-1111-1111-111111111111", "aaaaaaaa"},
+		{provider.NameCursor, "bbbbbbbb-2222-2222-2222-222222222222", "bbbbbbbb"},
+		{provider.NameCodex, "019a1b2c-3d4e-7f00-8000-0000000000aa", "019a1b2c-3d4"},
+		{provider.NameOpencode, "ses_1a2b3c4d5e6fABCDEFGHIJKLMN", "ses_1a2b3c4d5e6fABCD"},
+		{"unknown", "cccccccc-3333", "cccccccc"},
+		{provider.NameClaudeCode, "12345678", "12345678"},
+		{provider.NameCodex, "abc", "abc"},
+		{provider.NameOpencode, "", ""},
 	}
-	out := captureStdout(t, func() { printSessionTable(provider.ClaudeCode{}, sessions) })
+	for _, tt := range tests {
+		if got := shortSessionID(tt.provider, tt.in); got != tt.want {
+			t.Errorf("shortSessionID(%q, %q) = %q, want %q", tt.provider, tt.in, got, tt.want)
+		}
+	}
+	if got := shortConfabID("c0ffee00-0000-4000-8000-000000000001"); got != "c0ffee00" {
+		t.Errorf("shortConfabID = %q, want the 8-char prefix", got)
+	}
+}
+
+// TestPrintListTable_ColumnsAligned asserts each column is as wide as its
+// widest value (a 12-char Codex LOCAL ID widens the column past the 8-char
+// header) and every row's cells start under their headers.
+func TestPrintListTable_ColumnsAligned(t *testing.T) {
+	now := time.Now()
+	rows := []listRow{
+		{Provider: "claude-code", LocalID: "aaaaaaaa-1111-1111-1111-111111111111", ConfabID: "c0ffee00-0000-4000-8000-000000000001", Title: "first", LastActivity: now},
+		{Provider: "codex", LocalID: "019a1b2c-3d4e-7f00-8000-0000000000aa", Title: "修复 second", LastActivity: now},
+		{Provider: "cursor", ConfabID: "deadbeef-0000-4000-8000-000000000002", LastActivity: now},
+	}
+	out := captureStdout(t, func() { printListTable(rows, listOptions{}) })
 	lines := strings.Split(out, "\n")
-	titleCol := strings.Index(lines[0], "TITLE")
-	if titleCol != 10 {
-		t.Fatalf("header TITLE column = %d, want 10:\n%s", titleCol, out)
+	header := lines[0]
+	if got := strings.Index(header, "LOCAL ID"); got != len("claude-code")+2 {
+		t.Errorf("LOCAL ID header at %d, want %d (PROVIDER column as wide as claude-code):\n%s", got, len("claude-code")+2, out)
 	}
-	rows := []struct{ id, title string }{
-		{"aaaaaaaa", "first"},
-		{"bbbbbbbb", "second"},
+	if got, want := strings.Index(header, "CONFAB ID")-strings.Index(header, "LOCAL ID"), 12+2; got != want {
+		t.Errorf("LOCAL ID column width = %d, want %d (the 12-char codex prefix):\n%s", got, want, out)
 	}
-	for i, want := range rows {
+	want := []map[string]string{
+		{"PROVIDER": "claude-code", "LOCAL ID": "aaaaaaaa", "CONFAB ID": "c0ffee00", "TITLE": "first"},
+		{"PROVIDER": "codex", "LOCAL ID": "019a1b2c-3d4", "CONFAB ID": "", "TITLE": "修复 second"},
+		{"PROVIDER": "cursor", "LOCAL ID": "", "CONFAB ID": "deadbeef", "TITLE": "-"},
+	}
+	for i, w := range want {
 		row := lines[2+i]
-		if !strings.HasPrefix(row, want.id+"  ") {
-			t.Errorf("row %d = %q, want ID %q followed by the column gap", i, row, want.id)
+		for col, v := range w {
+			if got := tableCell(t, header, row, col); got != v {
+				t.Errorf("row %d %s = %q, want %q:\n%s", i, col, got, v, out)
+			}
 		}
 		if strings.Contains(row, "...") {
-			t.Errorf("row %d must not carry a truncation marker: %q", i, row)
+			t.Errorf("row %d IDs must not carry a truncation marker: %q", i, row)
 		}
-		if got := strings.Index(row, want.title); got != titleCol {
-			t.Errorf("row %d title starts at %d, want %d (aligned with header)", i, got, titleCol)
-		}
+	}
+	if strings.Count(lines[1], "-") < len("PROVIDER") {
+		t.Errorf("second line must be the dash rule, got %q", lines[1])
 	}
 }
 
@@ -305,7 +370,7 @@ func TestPrintSessionTable_IDColumnAligned(t *testing.T) {
 func resetListFlags(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() {
-		for _, name := range []string{"since", "provider"} {
+		for _, name := range []string{"since", "provider", "local", "wide"} {
 			f := listCmd.Flags().Lookup(name)
 			if f == nil {
 				continue
@@ -366,13 +431,13 @@ func TestListCmd_SinceFiltersAndHintNamesProvider(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if !strings.Contains(stdout, "11111111  ") {
+	if !strings.Contains(stdout, "11111111") {
 		t.Errorf("fresh session must be listed:\n%s", stdout)
 	}
 	if strings.Contains(stdout, "22222222") {
 		t.Errorf("30-day-old session must be filtered out by -s 5d:\n%s", stdout)
 	}
-	if !strings.Contains(stdout, "Use 'confab save --provider claude-code <id>' to upload.") {
+	if !strings.Contains(stdout, "Use 'confab save --provider claude-code <local-id>' to upload.") {
 		t.Errorf("footer must name --provider claude-code:\n%s", stdout)
 	}
 }

@@ -149,6 +149,10 @@ type Capabilities struct {
 	// OpenCode subagent file_names (opencode/<child-id>/messages.jsonl) and
 	// stitches them into the root session's analytics (CF-538/CF-539).
 	OpencodeSubagentFiles bool `json:"opencode_subagent_files"`
+	// SessionList reports that the backend serves GET /api/v1/sessions/owned,
+	// the API-key listing of the caller's own sessions (confab-web e6e0).
+	// `confab list` joins backend sessions in only when this is true.
+	SessionList bool `json:"session_list"`
 }
 
 // Capabilities probes GET /api/v1/capabilities (public, no auth). Any failure

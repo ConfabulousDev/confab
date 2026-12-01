@@ -56,7 +56,7 @@ func errorLines(stderr string) []string {
 func TestRootRun_MissingFlagPrintsErrorOnce(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
-	code, stderr := runCapturingStderr(t, []string{"list"})
+	code, stderr := runCapturingStderr(t, []string{"save", "some-session-id"})
 
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1", code)

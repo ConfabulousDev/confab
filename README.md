@@ -66,15 +66,28 @@ The sync daemon uploads transcript chunks while you work, reducing data loss if 
 ### List Sessions
 
 ```bash
-# List local sessions (--provider is required: claude-code, codex, opencode, or cursor)
+# Sessions on this machine joined with the ones on your backend, all providers
+confab list
+
+# Only one provider (claude-code, codex, opencode, or cursor)
 confab list --provider claude-code
 
+# Only sessions on this machine; the backend is not contacted
+confab list --local
+
 # Only sessions active recently (units: w, d, h, m)
-confab list --provider claude-code -s 2w    # Sessions active in the last 2 weeks
-confab list --provider claude-code -s 12h   # Sessions active in the last 12 hours
+confab list -s 2w     # Sessions active in the last 2 weeks
+confab list -s 12h    # Sessions active in the last 12 hours
+
+# Full IDs and longer titles
+confab list --wide
 ```
 
-The ID column shows each session's 8-character ID prefix; pass it as-is to `confab save --provider <name> <id>`.
+The table has PROVIDER, LOCAL ID, CONFAB ID, TITLE and LAST ACTIVITY columns. A session that is only on this machine has no CONFAB ID; one uploaded from another machine has no LOCAL ID. `--local` drops the CONFAB ID column. If the backend can't be reached (not logged in, offline, or too old to list sessions), `confab list` shows the local sessions and prints the reason on stderr.
+
+LOCAL ID is an ID prefix (8 characters; 12 for Codex, 20 for OpenCode); pass it as-is to `confab save --provider <name> <local-id>`. CONFAB ID is an 8-character prefix; use `--wide` for the full ID, e.g. for `confab retro`.
+
+`--since` filters both sides, so a session that is active locally but whose uploaded copy is older than the window shows no CONFAB ID.
 
 ### Manual Upload
 
