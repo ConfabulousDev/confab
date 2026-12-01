@@ -79,14 +79,7 @@ func sessionStartFromReader(r io.Reader, w io.Writer) error {
 
 	AutoUpdateIfNeeded()
 
-	var systemMessage string
-	if p.Name() == provider.NameClaudeCode {
-		systemMessage = RunAnnouncements()
-	} else if err := p.InstallSkills(); err != nil {
-		logger.Warn("Failed to ensure %s skills on SessionStart: %v", p.Name(), err)
-	}
-
-	defer func() { _ = p.WriteHookResponse(w, false, systemMessage) }()
+	defer func() { _ = p.WriteHookResponse(w, false, "") }()
 
 	fmt.Fprintf(os.Stderr, "=== Confabulous Code: Starting %s Sync Daemon ===\n\n", p.Name())
 
@@ -99,6 +92,13 @@ func sessionStartFromReader(r io.Reader, w io.Writer) error {
 	} else {
 		launch, err = buildStandardLaunchArgs(p, r)
 	}
+	// Refresh the skills even when the input is unusable: the refresh only
+	// needs the session's config dir, which defaults when it can't be derived.
+	configDir := ""
+	if launch != nil {
+		configDir = launch.ConfigDir
+	}
+	refreshSkills(p.Name(), configDir)
 	if err != nil {
 		logger.ErrorPrint("Error reading %s hook input: %v", p.Name(), err)
 		return nil
@@ -123,6 +123,20 @@ func sessionStartFromReader(r io.Reader, w io.Writer) error {
 	}
 
 	return nil
+}
+
+// refreshSkills installs the bundled skill stubs for the session's provider
+// into its config dir (configDir "" is the provider's default dir), so every
+// SessionStart brings them up to date with this confab version. Failures are
+// logged, never fatal: the hook must still start the daemon.
+func refreshSkills(providerName, configDir string) {
+	p, err := provider.GetWithDir(providerName, configDir)
+	if err == nil {
+		err = p.InstallSkills()
+	}
+	if err != nil {
+		logger.Warn("Failed to refresh %s skills on SessionStart: %v", providerName, err)
+	}
 }
 
 // buildStandardLaunchArgs reads hook input from stdin for Claude/Codex

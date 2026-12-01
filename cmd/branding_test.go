@@ -44,7 +44,7 @@ func TestHelpTextNamesConfabulousCode(t *testing.T) {
 				t.Errorf("%q %s still names the product \"Confab\": %q", c.CommandPath(), field, text)
 			}
 			for _, m := range lowercaseProductProse.FindAllStringSubmatch(text, -1) {
-				if m[2] == "" { // not a literal `confab hooks add|remove` command
+				if m[2] == "" { // not a literal `confab hooks add|remove` / `confab skills show` command
 					t.Errorf("%q %s names the product in lowercase (%q): %q", c.CommandPath(), field, m[0], text)
 				}
 			}
@@ -78,8 +78,9 @@ func TestRootLongListsEveryProvider(t *testing.T) {
 
 // lowercaseProductProse matches prose like "the confab backend" or
 // "bundled confab skills". Group 2 is set when the match is actually a
-// command invocation ("confab hooks add"), which keeps the binary name.
-var lowercaseProductProse = regexp.MustCompile(`\bconfab (backend|hook set|hooks|skills)\b( (?:add|remove))?`)
+// command invocation ("confab hooks add", "confab skills show"), which keeps
+// the binary name.
+var lowercaseProductProse = regexp.MustCompile(`\bconfab (backend|hook set|hooks|skills)\b( (?:add|remove|show))?`)
 
 func TestLoginHelpNamesConfabulousCodeBackend(t *testing.T) {
 	if want := "Authenticate with the Confabulous Code backend"; loginCmd.Short != want {

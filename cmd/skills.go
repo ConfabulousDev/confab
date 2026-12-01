@@ -1,10 +1,12 @@
 // ABOUTME: CLI commands for managing bundled provider skills installed by confab.
-// ABOUTME: confab skills add/remove — analogous to confab hooks add/remove but for skill files.
+// ABOUTME: confab skills add/remove/show — add/remove manage the installed stubs; show prints a skill's instructions.
 package cmd
 
 import (
+	"errors"
 	"fmt"
 
+	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/spf13/cobra"
@@ -15,7 +17,11 @@ var skillsProviderName string
 var skillsCmd = &cobra.Command{
 	Use:   "skills",
 	Short: "Manage Confabulous Code skills",
-	Long:  `Add or remove bundled Confabulous Code skills from supported providers.`,
+	Long: `Add, remove, or show bundled Confabulous Code skills for supported providers.
+
+The installed SKILL.md is a short stub that tells the agent to run
+"confab skills show <name> --provider <provider>", so a skill's instructions
+always match the installed confab version.`,
 }
 
 var skillsAddCmd = &cobra.Command{
@@ -82,6 +88,30 @@ var skillsRemoveCmd = &cobra.Command{
 	},
 }
 
+var skillsShowCmd = &cobra.Command{
+	Use:   "show <name>",
+	Short: "Print a skill's instructions",
+	Long: `Prints the full instructions for a bundled skill, rendered for --provider
+(required). The installed skill stub tells the agent to run this command.`,
+	Example: `  confab skills show retro --provider claude-code`,
+	Args:    cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if skillsProviderName == "" {
+			return errors.New(`required flag(s) "provider" not set`)
+		}
+		providerName, err := provider.NormalizeName(skillsProviderName)
+		if err != nil {
+			return err
+		}
+		payload, err := config.BundledSkillPayload(providerName, args[0])
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprint(cmd.OutOrStdout(), payload)
+		return err
+	},
+}
+
 func skillsAddTargets() ([]provider.Provider, error) {
 	return detectedOrNamedProviders(skillsProviderName)
 }
@@ -91,8 +121,9 @@ func skillsRemoveTargets() ([]provider.Provider, error) {
 }
 
 func init() {
-	skillsCmd.PersistentFlags().StringVar(&skillsProviderName, "provider", "", "Provider to manage skills for (claude-code, codex, or cursor); defaults to detected providers for add and all providers for remove")
+	skillsCmd.PersistentFlags().StringVar(&skillsProviderName, "provider", "", "Provider (claude-code, codex, opencode, or cursor); required for show, defaults to detected providers for add and all providers for remove")
 	rootCmd.AddCommand(skillsCmd)
 	skillsCmd.AddCommand(skillsAddCmd)
 	skillsCmd.AddCommand(skillsRemoveCmd)
+	skillsCmd.AddCommand(skillsShowCmd)
 }
