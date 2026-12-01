@@ -102,7 +102,7 @@ type OpencodeDescendantRegistrar interface {
 	// file_name = "opencode/<childID>/messages.jsonl", file_type = "agent")
 	// AND ensures a collector goroutine is running for it. Idempotent: a
 	// repeat call for an already-tracked + already-collecting child is a
-	// no-op. Capability-gated internally on opencode_subagent_files; when
+	// no-op. Capability-gated internally on opencode_subagents; when
 	// the capability is off, both register and spawn no-op silently (the
 	// engine logs the capability state once via resolveCaps).
 	RegisterOpencodeChild(childSessionID, localPath string)

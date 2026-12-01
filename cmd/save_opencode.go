@@ -49,7 +49,7 @@ func (r *opencodeOfflineRegistrar) RegisterCodexRollout(string, string, bool, pr
 // RegisterOpencodeChild materializes the child session to its nested local path
 // and registers it as a path-encoded agent sidechain — the offline analog of
 // the daemon's child-collector spawn. Gated on the backend advertising
-// opencode_subagent_files (same capability the daemon honors); when off, the
+// opencode_subagents (same capability the daemon honors); when off, the
 // child is silently skipped so an old backend never receives unsupported files.
 func (r *opencodeOfflineRegistrar) RegisterOpencodeChild(childID, localPath string) {
 	if !r.engine.OpencodeChildFilesAllowed() {

@@ -160,7 +160,7 @@ func buildRootAndChildFixture(t *testing.T, rootID, childID string) string {
 }
 
 // TestDaemonOpenCodeChildSidechainSync asserts that when the backend
-// advertises opencode_subagent_files=true, the daemon discovers a child
+// advertises opencode_subagents=true, the daemon discovers a child
 // session, materializes its messages into a per-child JSONL file under
 // ~/.confab/opencode/<root>/children/<child>/, and uploads it as
 // file_type=agent with backend file_name "opencode/<child>/messages.jsonl".
@@ -168,7 +168,7 @@ func TestDaemonOpenCodeChildSidechainSync(t *testing.T) {
 	const rootID = "ses_root_cf538"
 	const childID = "ses_child_cf538"
 	mock := newMockBackend(t)
-	mock.caps = &sync.Capabilities{OpencodeSubagentFiles: true}
+	mock.caps = &sync.Capabilities{OpencodeSubagents: true}
 	backend := httptest.NewServer(mock)
 	defer backend.Close()
 
@@ -216,13 +216,13 @@ func TestDaemonOpenCodeChildSidechainSync(t *testing.T) {
 }
 
 // TestDaemonOpenCodeChildSidechainCapabilityGated asserts that when the
-// backend reports opencode_subagent_files=false, no child sidechain
+// backend reports opencode_subagents=false, no child sidechain
 // uploads happen — only the root.
 func TestDaemonOpenCodeChildSidechainCapabilityGated(t *testing.T) {
 	const rootID = "ses_root_gated"
 	const childID = "ses_child_gated"
 	mock := newMockBackend(t)
-	mock.caps = &sync.Capabilities{OpencodeSubagentFiles: false}
+	mock.caps = &sync.Capabilities{OpencodeSubagents: false}
 	backend := httptest.NewServer(mock)
 	defer backend.Close()
 
@@ -249,7 +249,7 @@ func TestDaemonOpenCodeChildShutdownCancelsAllCollectors(t *testing.T) {
 	const childA = "ses_child_A_shutdown"
 	const childB = "ses_child_B_shutdown"
 	mock := newMockBackend(t)
-	mock.caps = &sync.Capabilities{OpencodeSubagentFiles: true}
+	mock.caps = &sync.Capabilities{OpencodeSubagents: true}
 	backend := httptest.NewServer(mock)
 	defer backend.Close()
 
@@ -321,7 +321,7 @@ func TestDaemonOpenCodeChildSidechainResume(t *testing.T) {
 	const rootID = "ses_root_resume"
 	const childID = "ses_child_resume"
 	mock := newMockBackend(t)
-	mock.caps = &sync.Capabilities{OpencodeSubagentFiles: true}
+	mock.caps = &sync.Capabilities{OpencodeSubagents: true}
 	// Pre-seed the backend's known files so it reports the child file already
 	// has 1 line synced; resume must respect that.
 	mock.initResponse = &sync.InitResponse{
