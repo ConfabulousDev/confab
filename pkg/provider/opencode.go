@@ -101,7 +101,7 @@ func (p Opencode) InstallSkills() error {
 	if err != nil {
 		return err
 	}
-	return config.ReconcileBundledSkills(stateDir, config.SkillProviderOpencode)
+	return config.InstallBundledSkills(stateDir, config.SkillProviderOpencode)
 }
 
 func (p Opencode) UninstallSkills() error {

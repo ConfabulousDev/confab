@@ -34,7 +34,7 @@ The package defines a `Provider` interface and a `HookInput` interface (Phase 1 
 - Paths: `StateDir`, `SettingsPath`, `ProjectsDir`, transcript path validation against `CONFAB_CLAUDE_DIR`.
 - Discovery: `ScanSessions`, `FindSessionByID`, `ExtractMetadata`, `DefaultCWD` (the four `Provider` interface methods); plus `ExtractAgentIDsFromMessage` for classic sidechain agent file discovery and `DiscoverWorkflowFiles` for `Workflow`-tool subagent transcripts + run journals (directory-scanned, capability-gated — see `claude_workflows.go` and CF-533).
 - Hooks: `ReadHookInput`, `ReadSessionHookInput`, `InstallHooks`/`UninstallHooks`/`IsHooksInstalled` (delegate to `pkg/hookconfig`, which edits `~/.claude/settings.json`).
-- Skills: `InstallSkills` installs `/retro` under `~/.claude/skills/` (and prunes retired skills); `UninstallSkills` removes bundled skills; `IsSkillInstalled` reports per-skill state (delegates to `pkg/config`).
+- Skills: `InstallSkills` installs `/retro` under `~/.claude/skills/`; `UninstallSkills` removes bundled skills; `IsSkillInstalled` reports per-skill state (delegates to `pkg/config`).
 - Hook response: `WriteHookResponse` writes a `types.ClaudeHookResponse`.
 - Parent detection: parent PID monitoring helpers, Claude-specific.
 
@@ -44,7 +44,7 @@ The package defines a `Provider` interface and a `HookInput` interface (Phase 1 
 - Additional rollout helpers: `ScanCodexSessions` (rich `CodexSessionInfo` form), `ReadSessionInfo`, `SessionIDFromRolloutPath`, `ExtractFirstUserMessageFromLines`, internal `walkRollouts` helper.
 - Filtering: `CodexSessionInfo.IsUserSession()` excludes subagents/memory rollouts by `thread_source` and `agent_*` metadata.
 - Hooks: `ReadHookInput`, `ReadSessionHookInput`, `InstallHooks`/`UninstallHooks`/`IsHooksInstalled` (delegate to `pkg/hookconfig`, which edits `~/.codex/config.toml`). Installs `SessionStart`, `PreToolUse`, and `PostToolUse`; shutdown remains parent-PID driven. `Codex` also implements the optional `HookRefresher` (`HooksOutdated`/`RefreshHooks`, kata cd4q), delegating to `hookconfig.CodexHooksOutdated`/`RefreshCodexHooks`.
-- Skills: `InstallSkills` installs `/retro` under `~/.codex/skills/` (and prunes retired skills); `UninstallSkills` removes bundled skills; `IsSkillInstalled` reports per-skill state (delegates to `pkg/config`).
+- Skills: `InstallSkills` installs `/retro` under `~/.codex/skills/`; `UninstallSkills` removes bundled skills; `IsSkillInstalled` reports per-skill state (delegates to `pkg/config`).
 - Hook response: `WriteHookResponse` writes a `types.CodexHookResponse`.
 - Parent detection: `FindParentPID`, `IsProcess`, `MatchesProcess` (regex `(?i)\bcodex\b`) for daemon parent-liveness monitoring, mirroring `ClaudeCode`.
 - Transcript metadata: `ExtractFirstUserMessageFromLines` reads the first `event_msg.user_message` from rollout lines, trims whitespace, and truncates to `types.MaxMetadataFieldLength/2` (4KB) via the shared `TruncateUTF8` on a UTF-8 boundary with `...` suffix.
@@ -66,7 +66,7 @@ OpenCode has no on-disk transcript file and no native hook system. A tiny TS plu
 
 - Paths: `StateDir` is `~/.config/opencode` (override `CONFAB_OPENCODE_CONFIG_DIR`); `PluginDir` is `<state>/plugins`. The SQLite DB path is resolved separately by `OpenCodeDBPath` (`CONFAB_OPENCODE_DB` → `$XDG_DATA_HOME/opencode/opencode.db` → `~/.local/share/opencode/opencode.db`).
 - Hooks: `InstallHooks`/`UninstallHooks`/`IsHooksInstalled` write/remove/stat the plugin file (no `pkg/hookconfig`). `WriteHookResponse` is a no-op — the plugin does not read a hook response from stdout.
-- Skills: `InstallSkills` installs `/retro` under `~/.config/opencode/skills/` via `config.ReconcileBundledSkills` (generic template); `UninstallSkills` / `IsSkillInstalled` mirror Claude/Codex.
+- Skills: `InstallSkills` installs `/retro` under `~/.config/opencode/skills/` via `config.InstallBundledSkills` (generic template); `UninstallSkills` / `IsSkillInstalled` mirror Claude/Codex.
 - Shutdown: signalled by the plugin's `dispose` → `session-end`, with parent-PID liveness as a backstop (`FindParentPID` matches `\bopencode\b`). `SupportsCommitLinking` is false — no GitHub commit/PR linking.
 - Discovery methods (`ScanSessions`, `FindSessionByID`) work offline against the SQLite DB (kata t6d5; see the `opencode.go` row above). `ExtractMetadata` returns an empty `SessionMetadata`; `DefaultCWD` returns `filepath.Dir(transcriptPath)`.
 - `ShouldSpawnForInput` suppresses non-root sessions: it type-asserts an optional `SessionParentID() string` accessor on the input (satisfied by `cmd.launchAsHookInput`, fed from the plugin's `parent_id`) and returns false when a parent is present. Kept off the shared `HookInput` interface so Claude/Codex inputs need not implement it.

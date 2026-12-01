@@ -140,65 +140,47 @@ func TestInstallBundledSkill_BackupOnUpdate(t *testing.T) {
 	}
 }
 
-// TestReconcileBundledSkills_PrunesRetiredTilSkill verifies the one-time TIL
-// migration (CF-530): a stale /til skill left by an older confab version is
-// removed, the current /retro skill is installed, and the user's own custom
-// skills are left untouched.
-func TestReconcileBundledSkills_PrunesRetiredTilSkill(t *testing.T) {
+// TestInstallBundledSkills_LeavesUserSkillsAlone verifies installing the
+// bundle touches only shipped skills: the user's own skills survive, including
+// one named "til" (confab used to prune a retired /til skill, which could
+// delete a user's skill of that name).
+func TestInstallBundledSkills_LeavesUserSkillsAlone(t *testing.T) {
 	stateDir := t.TempDir()
 
-	// Simulate an older confab version having installed the /til skill, with a
-	// user-customized backup beside it.
-	tilPath := SkillPath(stateDir, "til")
-	if err := os.MkdirAll(filepath.Dir(tilPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(tilPath, []byte("stale til skill"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(tilPath+".bak", []byte("user customized til"), 0o644); err != nil {
-		t.Fatal(err)
+	userSkills := map[string]string{"til": "user til skill", "my-custom": "user skill"}
+	for name, content := range userSkills {
+		path := SkillPath(stateDir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	// A user's own custom skill that must survive reconcile.
-	customPath := SkillPath(stateDir, "my-custom")
-	if err := os.MkdirAll(filepath.Dir(customPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(customPath, []byte("user skill"), 0o644); err != nil {
-		t.Fatal(err)
+	if err := InstallBundledSkills(stateDir, SkillProviderClaude); err != nil {
+		t.Fatalf("InstallBundledSkills() failed: %v", err)
 	}
 
-	if err := ReconcileBundledSkills(stateDir, SkillProviderClaude); err != nil {
-		t.Fatalf("ReconcileBundledSkills() failed: %v", err)
-	}
-
-	// Retired /til skill dir is fully pruned, including the .bak.
-	if _, err := os.Stat(filepath.Dir(tilPath)); !os.IsNotExist(err) {
-		t.Error("retired /til skill dir still exists after reconcile")
-	}
-
-	// Current bundled skill (/retro) is installed.
 	if !IsBundledSkillInstalled(stateDir, retroSkillName) {
-		t.Error("/retro skill not installed after reconcile")
+		t.Error("/retro skill not installed")
 	}
-
-	// User's custom skill is left untouched.
-	if got, err := os.ReadFile(customPath); err != nil || string(got) != "user skill" {
-		t.Errorf("user custom skill altered/removed: got %q err %v", string(got), err)
+	for name, content := range userSkills {
+		if got, err := os.ReadFile(SkillPath(stateDir, name)); err != nil || string(got) != content {
+			t.Errorf("user skill %q altered/removed: got %q err %v", name, string(got), err)
+		}
 	}
 }
 
-// TestReconcileBundledSkills_IdempotentWithoutRetired verifies reconcile is a
-// no-op-safe operation when no retired skill is present and when run twice.
-func TestReconcileBundledSkills_IdempotentWithoutRetired(t *testing.T) {
+// TestInstallBundledSkills_Idempotent verifies installing the bundle twice is safe.
+func TestInstallBundledSkills_Idempotent(t *testing.T) {
 	stateDir := t.TempDir()
 
-	if err := ReconcileBundledSkills(stateDir, SkillProviderClaude); err != nil {
-		t.Fatalf("first ReconcileBundledSkills() failed: %v", err)
+	if err := InstallBundledSkills(stateDir, SkillProviderClaude); err != nil {
+		t.Fatalf("first InstallBundledSkills() failed: %v", err)
 	}
-	if err := ReconcileBundledSkills(stateDir, SkillProviderClaude); err != nil {
-		t.Fatalf("second ReconcileBundledSkills() failed: %v", err)
+	if err := InstallBundledSkills(stateDir, SkillProviderClaude); err != nil {
+		t.Fatalf("second InstallBundledSkills() failed: %v", err)
 	}
 
 	if !IsBundledSkillInstalled(stateDir, retroSkillName) {

@@ -124,14 +124,13 @@ func (p ClaudeCode) UninstallHooks() (string, error) {
 	return settingsPath, nil
 }
 
-// InstallSkills installs the Claude Code skills shipped with confab (/retro)
-// and prunes any retired skills left by older versions.
+// InstallSkills installs the Claude Code skills shipped with confab (/retro).
 func (p ClaudeCode) InstallSkills() error {
 	stateDir, err := p.StateDir()
 	if err != nil {
 		return err
 	}
-	return config.ReconcileBundledSkills(stateDir, config.SkillProviderClaude)
+	return config.InstallBundledSkills(stateDir, config.SkillProviderClaude)
 }
 
 // UninstallSkills removes the Claude Code skills shipped with confab.

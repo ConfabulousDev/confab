@@ -12,7 +12,7 @@ Hook install/uninstall logic lives in `pkg/hookconfig`. This package owns the ge
 | `upload.go` | Confabulous Code config: read/write `~/.confab/config.json`, validation, default redaction patterns, `ParseLogLevel`. `UploadConfig.Bindings` (`provider → canonical config dir → {backend_url, api_key}`, omitempty) holds per-config-dir backends; only creds vary per binding, redaction/log-level/auto-update stay global. `GetUploadConfig` is documented default/global only. `SyncDisabled` (`sync_disabled`, omitempty, global; kata 2n1f) is set by `confab disable`/`uninstall` and cleared by `enable`/`setup`: `IsSyncDisabled` (returns read errors), `SyncDisabledLenient` (error → enabled, for hooks and the daemon), `SetSyncDisabled` (reports whether it changed; writes nothing when it did not). `SaveUploadConfig` writes through `WriteFileAtomic` (temp file + rename) because every hook reads the file concurrently. |
 | `binding.go` | Per-(provider, config dir) backend bindings (kata hpec): `Binding`, `BindingCreds`, `ResolveBinding(provider, dir, defaultDir)` (canonicalizes via `pkg/pathcanon`; collapses to the default binding when dir == defaultDir), `GetUploadConfigFor` (merges global fields + binding creds; returns `ErrNoBinding` for an unbound custom dir — callers must NOT fall back to default), `SetBindingCredentials`, `EnsureAuthenticatedFor`, `HasBindings`. |
 | `paths.go` | Claude state-dir resolution (`~/.claude`) with `CONFAB_CLAUDE_DIR` override. `~/.confab` paths use `pkg/confabpath`. |
-| `bundled_skills.go` | Shared bundled-skill registry plus install/uninstall/check and `ReconcileBundledSkills` (install current + prune retired) helpers for provider-local `skills/<name>/SKILL.md` layouts |
+| `bundled_skills.go` | Shared bundled-skill registry plus install/uninstall/check and `InstallBundledSkills` (install every shipped skill) helpers for provider-local `skills/<name>/SKILL.md` layouts |
 | `skill_retro.go` | `/retro` templates for Claude Code and Codex plus legacy Claude helper wrappers |
 
 ## Two Config Systems
@@ -65,7 +65,7 @@ Hook install/uninstall lives in `pkg/hookconfig` — see that package's README. 
 
 **Mtime-based optimistic locking instead of flock.** `AtomicUpdateSettings()` checks that the file's mtime hasn't changed between read and write. If it has, it retries with backoff. This is simpler than file locking, works cross-platform, and is sufficient for the infrequent writes that hooks installation involves.
 
-**Bundled skills use provider-rendered templates.** The shipped skills share a registry, but content can differ where the harnesses expose different session IDs or local transcript layouts. `ReconcileBundledSkills` installs the current bundle and prunes any retired skills (e.g. the removed `/til`) left by older confab versions.
+**Bundled skills use provider-rendered templates.** The shipped skills share a registry, but content can differ where the harnesses expose different session IDs or local transcript layouts. `InstallBundledSkills` installs the current bundle and touches nothing else in the skills dir.
 
 
 ## Testing
