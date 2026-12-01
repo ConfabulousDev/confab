@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var listDuration string
+var listSince string
 var listProviderName string
 
 var listCmd = &cobra.Command{
@@ -17,33 +17,34 @@ var listCmd = &cobra.Command{
 	Short: "List local sessions",
 	Long: `List local sessions for the selected provider.
 
-Shows session ID (truncated), title/summary, and last activity time.
-Copy the session ID to use with 'confab save --provider <name> <session-id>'.
+Shows the first 8 characters of each session ID, the title/summary, and the
+last activity time. The ID prefix can be passed as-is to
+'confab save --provider <name> <id>'.
 
 Examples:
   confab list --provider claude-code        # List Claude Code sessions
   confab list --provider codex              # List Codex sessions
-  confab list --provider claude-code -d 5d  # Sessions from last 5 days`,
+  confab list --provider claude-code -s 5d  # Sessions active in the last 5 days`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		defer NotifyIfUpdateAvailable()
 		p, err := provider.Get(listProviderName)
 		if err != nil {
 			return err
 		}
-		return listSessions(p, listDuration)
+		return listSessions(p, listSince)
 	},
 }
 
 // listSessions scans and displays all local sessions for the given provider.
-func listSessions(p provider.Provider, durationStr string) error {
-	sessions, err := scanAndFilterSessions(p, durationStr)
+func listSessions(p provider.Provider, since string) error {
+	sessions, err := scanAndFilterSessions(p, since)
 	if err != nil {
 		return err
 	}
 
 	if len(sessions) == 0 {
-		if durationStr != "" {
-			fmt.Printf("No sessions found within the last %s\n", durationStr)
+		if since != "" {
+			fmt.Printf("No sessions found within the last %s\n", since)
 		} else {
 			fmt.Printf("No %s sessions found\n", p.Name())
 		}
@@ -64,23 +65,26 @@ func printSessionTable(p provider.Provider, sessions []provider.SessionInfo) {
 		fmt.Printf("%-8s  %-50s  %s\n", id, title, activity)
 	}
 
-	fmt.Printf("\n%d session(s) found. Use 'confab save %s<id>' to upload.\n", len(sessions), providerSaveHint(p))
+	fmt.Printf("\n%d session(s) found. Use 'confab save --provider %s <id>' to upload.\n", len(sessions), p.Name())
 }
 
-// providerSaveHint returns the `--provider <name> ` fragment to splice into the
-// "confab save" suggestion. It is empty for the default provider (claude-code),
-// since save defaults to it, and names any other provider so the copy-pasteable
-// command targets the right one.
-func providerSaveHint(p provider.Provider) string {
-	if p.Name() == provider.NameClaudeCode {
-		return ""
+// shortSessionIDLen is the width of list's ID column.
+const shortSessionIDLen = 8
+
+// shortSessionID returns the ID shown in list's ID column: the first 8
+// characters (an ID prefix 'confab save' resolves; an ambiguous one is
+// reported, never guessed), or the whole ID when it is shorter. It carries no
+// truncation marker, so it can be copied as-is.
+func shortSessionID(id string) string {
+	if len(id) <= shortSessionIDLen {
+		return id
 	}
-	return fmt.Sprintf("--provider %s ", p.Name())
+	return id[:shortSessionIDLen]
 }
 
 // formatSessionRow formats a single session for display.
 func formatSessionRow(session provider.SessionInfo) (id, title, activity string) {
-	id = utils.TruncateSecret(session.SessionID, 8, 0)
+	id = shortSessionID(session.SessionID)
 
 	displayTitle := session.Summary
 	if displayTitle == "" {
@@ -112,7 +116,7 @@ func formatDuration(d time.Duration) string {
 }
 
 func init() {
-	listCmd.Flags().StringVarP(&listDuration, "duration", "d", "", "Filter sessions by duration (e.g., 5d, 12h, 30m)")
+	listCmd.Flags().StringVarP(&listSince, "since", "s", "", "Only sessions active within this long ago (e.g. 2w, 5d, 12h, 30m)")
 	listCmd.Flags().StringVar(&listProviderName, "provider", "", "Provider to list sessions from (claude-code, codex, cursor, or opencode)")
 	listCmd.MarkFlagRequired("provider")
 	rootCmd.AddCommand(listCmd)
