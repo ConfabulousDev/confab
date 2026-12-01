@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 )
 
@@ -97,5 +100,94 @@ func TestSkillsRemoveRemovesFromAllProviderDirs(t *testing.T) {
 				t.Fatalf("expected %s to be removed, stat err=%v", path, err)
 			}
 		}
+	}
+}
+
+// runSkillsShow runs `confab skills show <args>` with --provider set to
+// providerName and returns what it printed to stdout.
+func runSkillsShow(t *testing.T, providerName string, args ...string) (string, error) {
+	t.Helper()
+	orig := skillsProviderName
+	skillsProviderName = providerName
+	t.Cleanup(func() { skillsProviderName = orig })
+	var out bytes.Buffer
+	skillsShowCmd.SetOut(&out)
+	t.Cleanup(func() { skillsShowCmd.SetOut(nil) })
+	err := skillsShowCmd.RunE(skillsShowCmd, args)
+	return out.String(), err
+}
+
+func TestSkillsShowPrintsProviderPayload(t *testing.T) {
+	for _, p := range []string{provider.NameClaudeCode, provider.NameCodex, provider.NameOpencode, provider.NameCursor} {
+		t.Run(p, func(t *testing.T) {
+			got, err := runSkillsShow(t, p, "retro")
+			if err != nil {
+				t.Fatalf("skills show retro --provider %s: %v", p, err)
+			}
+			want, err := config.BundledSkillPayload(p, "retro")
+			if err != nil {
+				t.Fatalf("BundledSkillPayload: %v", err)
+			}
+			if got != want {
+				t.Errorf("skills show printed:\n%s\nwant the %s payload:\n%s", got, p, want)
+			}
+		})
+	}
+}
+
+func TestSkillsShowCodexPrintsRolloutGlob(t *testing.T) {
+	got, err := runSkillsShow(t, provider.NameCodex, "retro")
+	if err != nil {
+		t.Fatalf("skills show: %v", err)
+	}
+	if !strings.Contains(got, "~/.codex/sessions/**/rollout-*<external_id>.jsonl") {
+		t.Errorf("codex payload must point at Codex rollouts; got:\n%s", got)
+	}
+}
+
+func TestSkillsShowRequiresProvider(t *testing.T) {
+	out, err := runSkillsShow(t, "", "retro")
+	if err == nil || !strings.Contains(err.Error(), `"provider"`) {
+		t.Fatalf("skills show without --provider: err = %v, want a required-flag error", err)
+	}
+	if out != "" {
+		t.Errorf("nothing must be printed on error; got %q", out)
+	}
+}
+
+func TestSkillsShowRejectsUnknownProvider(t *testing.T) {
+	if _, err := runSkillsShow(t, "vim", "retro"); err == nil {
+		t.Fatal("skills show --provider vim: want error")
+	}
+}
+
+func TestSkillsShowRejectsUnknownSkillListingKnownOnes(t *testing.T) {
+	out, err := runSkillsShow(t, provider.NameCodex, "til")
+	if err == nil || !strings.Contains(err.Error(), "til") || !strings.Contains(err.Error(), "retro") {
+		t.Fatalf("skills show til: err = %v, want an error naming the skill and listing retro", err)
+	}
+	if out != "" {
+		t.Errorf("nothing must be printed on error; got %q", out)
+	}
+}
+
+func TestSkillsShowIsListedInHelpWithOneArg(t *testing.T) {
+	if skillsShowCmd.Hidden {
+		t.Error("skills show must be visible in help")
+	}
+	if err := skillsShowCmd.Args(skillsShowCmd, nil); err == nil {
+		t.Error("skills show with no skill name must be rejected")
+	}
+	if err := skillsShowCmd.Args(skillsShowCmd, []string{"retro", "extra"}); err == nil {
+		t.Error("skills show with two names must be rejected")
+	}
+	found := false
+	for _, c := range skillsCmd.Commands() {
+		if c == skillsShowCmd {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("show must be registered under confab skills")
 	}
 }

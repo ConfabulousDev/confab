@@ -12,8 +12,8 @@ Hook install/uninstall logic lives in `pkg/hookconfig`. This package owns the ge
 | `upload.go` | Confabulous Code config: read/write `~/.confab/config.json`, validation, default redaction patterns, `ParseLogLevel`. `UploadConfig.Bindings` (`provider → canonical config dir → {backend_url, api_key}`, omitempty) holds per-config-dir backends; only creds vary per binding, redaction/log-level/auto-update stay global. `GetUploadConfig` is documented default/global only. `SyncDisabled` (`sync_disabled`, omitempty, global; kata 2n1f) is set by `confab disable`/`uninstall` and cleared by `enable`/`setup`: `IsSyncDisabled` (returns read errors), `SyncDisabledLenient` (error → enabled, for hooks and the daemon), `SetSyncDisabled` (reports whether it changed; writes nothing when it did not). `SaveUploadConfig` writes through `WriteFileAtomic` (temp file + rename) because every hook reads the file concurrently. |
 | `binding.go` | Per-(provider, config dir) backend bindings (kata hpec): `Binding`, `BindingCreds`, `ResolveBinding(provider, dir, defaultDir)` (canonicalizes via `pkg/pathcanon`; collapses to the default binding when dir == defaultDir), `GetUploadConfigFor` (merges global fields + binding creds; returns `ErrNoBinding` for an unbound custom dir — callers must NOT fall back to default), `SetBindingCredentials`, `EnsureAuthenticatedFor`, `HasBindings`. |
 | `paths.go` | Claude state-dir resolution (`~/.claude`) with `CONFAB_CLAUDE_DIR` override. `~/.confab` paths use `pkg/confabpath`. |
-| `bundled_skills.go` | Shared bundled-skill registry plus install/uninstall/check and `InstallBundledSkills` (install every shipped skill) helpers for provider-local `skills/<name>/SKILL.md` layouts |
-| `skill_retro.go` | `/retro` templates for Claude Code and Codex plus legacy Claude helper wrappers |
+| `bundled_skills.go` | Bundled-skill registry (`bundledSkills`: name → stub + payload template), `skillTarget` (what both render for; `Provider` today), `BundledSkillPayload` (the instructions `confab skills show` prints), and install/uninstall/check plus `InstallBundledSkills` helpers for provider-local `skills/<name>/SKILL.md` layouts |
+| `skill_retro.go` | `/retro` stub and payload `text/template`s, rendered per provider |
 
 ## Two Config Systems
 
@@ -24,7 +24,9 @@ Managed by `upload.go`. Contains backend URL, API key, log level, auto-update fl
 Managed by `config.go`. Contains hooks that Claude Code reads to fire events. We install/uninstall hooks here, but Claude Code owns the file and other tools may write to it concurrently.
 
 ### Bundled provider skills
-Managed by `bundled_skills.go` and `skill_retro.go` (and future `skill_*.go` files). Skills are standalone `SKILL.md` files installed by provider clients into their local skill layouts: Claude uses `~/.claude/skills/<name>/SKILL.md`; Codex uses `~/.codex/skills/<name>/SKILL.md`; OpenCode uses `~/.config/opencode/skills/<name>/SKILL.md`; Cursor uses `~/.cursor/skills/<name>/SKILL.md`. If an existing `SKILL.md` has been customized by the user, install backs it up to `SKILL.md.bak` before overwriting; if the backup write fails, the install aborts rather than silently overwrite.
+Managed by `bundled_skills.go` and `skill_retro.go` (and future `skill_*.go` files). Skills are standalone `SKILL.md` files installed by provider clients into their local skill layouts: Claude uses `~/.claude/skills/<name>/SKILL.md`; Codex uses `~/.codex/skills/<name>/SKILL.md`; OpenCode uses `~/.config/opencode/skills/<name>/SKILL.md`; Cursor uses `~/.cursor/skills/<name>/SKILL.md`.
+
+Skills use **lazy disclosure** (kata 9298). The installed `SKILL.md` is a short **stub**: frontmatter plus "run `confab skills show <name> --provider <p>` and follow what it prints". The full instructions (the **payload**) come from `BundledSkillPayload`, so they update with the binary rather than with the installed file. Install writes nothing when the file already holds the current stub; a file that differs is backed up to `SKILL.md.bak` (replacing any earlier backup) and then overwritten. If the backup write fails, the install aborts rather than silently overwrite.
 
 ## Key Types
 
@@ -46,8 +48,8 @@ Managed by `bundled_skills.go` and `skill_retro.go` (and future `skill_*.go` fil
 Hook install/uninstall lives in `pkg/hookconfig` — see that package's README. The wiring into `cmd/` flows through `pkg/provider`'s `Provider` interface: `cmd/hooks.go` and `cmd/setup.go` call `p.InstallHooks()`, which delegates to `hookconfig` per provider.
 
 ### Adding a new bundled skill
-1. Add the provider-rendered template content in `skill_<name>.go`.
-2. Add the skill name to `bundledSkillNames` and route it in `bundledSkillTemplate` (keyed by `SkillProviderClaude` / `SkillProviderCodex` / `SkillProviderOpencode` / `SkillProviderCursor`; providers without a distinct template fall through to the generic one, as OpenCode and Cursor do for `/retro`).
+1. Add a stub and a payload `text/template` in `skill_<name>.go`. Both execute against `skillTarget`; the stub must tell the agent to run `confab skills show <name> --provider {{.Provider}}` and allow it in `allowed-tools`. Provider differences live in the payload as template conditionals (`/retro` uses `.IsCodex` for the Codex rollout glob; OpenCode and Cursor share the generic text).
+2. Add the skill to `bundledSkills` and `bundledSkillNames` in `bundled_skills.go`.
 3. Keep path/layout decisions in `pkg/provider`; `pkg/config` only receives a state directory and provider name.
 4. Add/update tests for Claude, Codex, and OpenCode installs so all provider paths stay covered.
 
@@ -65,7 +67,7 @@ Hook install/uninstall lives in `pkg/hookconfig` — see that package's README. 
 
 **Mtime-based optimistic locking instead of flock.** `AtomicUpdateSettings()` checks that the file's mtime hasn't changed between read and write. If it has, it retries with backoff. This is simpler than file locking, works cross-platform, and is sufficient for the infrequent writes that hooks installation involves.
 
-**Bundled skills use provider-rendered templates.** The shipped skills share a registry, but content can differ where the harnesses expose different session IDs or local transcript layouts. `InstallBundledSkills` installs the current bundle and touches nothing else in the skills dir.
+**Bundled skills are a stub plus a binary-printed payload.** The installed file only points at `confab skills show`, so instruction changes ship with the binary and reach every provider without rewriting user files. Stub and payload render per provider from one `skillTarget`, since harnesses differ in local transcript layout. `InstallBundledSkills` installs the current bundle and touches nothing else in the skills dir.
 
 
 ## Testing

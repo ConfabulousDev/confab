@@ -34,7 +34,7 @@ The package defines a `Provider` interface and a `HookInput` interface (Phase 1 
 - Paths: `StateDir`, `SettingsPath`, `ProjectsDir`, transcript path validation against `CONFAB_CLAUDE_DIR`.
 - Discovery: `ScanSessions`, `FindSessionByID`, `ExtractMetadata`, `DefaultCWD` (the four `Provider` interface methods); plus `ExtractAgentIDsFromMessage` for classic sidechain agent file discovery and `DiscoverWorkflowFiles` for `Workflow`-tool subagent transcripts + run journals (directory-scanned, capability-gated — see `claude_workflows.go` and CF-533).
 - Hooks: `ReadHookInput`, `ReadSessionHookInput`, `InstallHooks`/`UninstallHooks`/`IsHooksInstalled` (delegate to `pkg/hookconfig`, which edits `~/.claude/settings.json`).
-- Skills: `InstallSkills` installs `/retro` under `~/.claude/skills/`; `UninstallSkills` removes bundled skills; `IsSkillInstalled` reports per-skill state (delegates to `pkg/config`).
+- Skills: `InstallSkills` installs the `/retro` stub under `<state>/skills/` (the `GetWithDir` override when set — SessionStart refreshes the session's own config dir); `UninstallSkills` removes bundled skills; `IsSkillInstalled` reports per-skill state (delegates to `pkg/config`).
 - Hook response: `WriteHookResponse` writes a `types.ClaudeHookResponse`.
 - Parent detection: parent PID monitoring helpers, Claude-specific.
 

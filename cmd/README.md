@@ -38,8 +38,7 @@ CLI command layer built on [Cobra](https://github.com/spf13/cobra). Each file de
 | `session_get_summary.go` | `confab session get-summary` — fetch condensed session transcript from backend |
 | `session_download.go` | `confab session download` — download raw JSONL transcript files from backend |
 | `session_list_files.go` | `confab session list-files` — list transcript file metadata for a session |
-| `skills.go` | `confab skills add/remove` — install/uninstall bundled skills for supported providers. `add` defaults to detected providers; `remove` defaults to all supported provider dirs (now includes opencode — kata m9mb bug fix). Target resolution shares `detectedOrNamedProviders`/`allOrNamedProviders` with `hooks.go`. |
-| `announce.go` | General announcement system for post-update feature notifications |
+| `skills.go` | `confab skills add/remove/show` — `add`/`remove` install/uninstall the bundled skill stubs for supported providers. `add` defaults to detected providers; `remove` defaults to all supported provider dirs (now includes opencode — kata m9mb bug fix). Target resolution shares `detectedOrNamedProviders`/`allOrNamedProviders` with `hooks.go`. `show <name>` (kata 9298) prints a skill's full instructions (`config.BundledSkillPayload`) for `--provider`, which it requires; the installed stub tells the agent to run it. |
 | `autoupdate.go` | Enable/disable auto-update |
 | `version.go` | Print version info |
 | `redaction.go` | Test redaction rules against a file |
@@ -62,7 +61,8 @@ confab
 │   └── remove
 ├── skills
 │   ├── add
-│   └── remove
+│   ├── remove
+│   └── show <name>            (--provider required)
 ├── session
 │   ├── get-summary
 │   ├── download
@@ -104,10 +104,9 @@ This is a cross-cutting change spanning multiple packages:
 
 ### Adding a new skill
 
-1. **`pkg/config/skill_<name>.go`** — Add provider-rendered template constants/snippets.
-2. **`pkg/config/bundled_skills.go`** — Add the skill name to `bundledSkillNames` and `bundledSkillTemplate`.
-3. **`cmd/announce.go`** — Add an `Announcement` entry for Claude auto-rollout on update if the skill should be announced.
-4. **Provider methods** — `Provider.InstallSkills()` / `UninstallSkills()` / `IsSkillInstalled()` automatically pick up the bundled registry when they call `pkg/config`.
+1. **`pkg/config/skill_<name>.go`** — Add the stub and payload templates (see `pkg/config/README.md`).
+2. **`pkg/config/bundled_skills.go`** — Add the skill to `bundledSkills` and `bundledSkillNames`.
+3. **Provider methods** — `Provider.InstallSkills()` / `UninstallSkills()` / `IsSkillInstalled()` and `confab skills show` pick up the bundled registry automatically.
 
 ## Invariants
 
@@ -137,7 +136,7 @@ This is a cross-cutting change spanning multiple packages:
 
 **SessionStart routes every firing through `p.WalkUpToRoot`.** Identity for Claude; thread-edge walk for Codex. For Codex, every subagent SessionStart that lands in an already-running root tree becomes a no-op via state-file dedup. `confab save --provider codex <subagent-uuid>` performs the same walk-up so manual saves of any UUID in a tree always sync the whole tree.
 
-**SessionStart keeps bundled skills aligned with hooks.** Claude runs announcements, which install missing skills and return a visible system message. Every other provider (Codex, OpenCode, Cursor) silently ensures bundled skills via `p.InstallSkills()` so users who installed hooks get the same Confabulous Code skills without extra setup.
+**SessionStart refreshes bundled skills for every provider (kata 9298).** After parsing the hook input, `sessionStartFromReader` calls `refreshSkills`, which runs `InstallSkills()` on `provider.GetWithDir(p, launch.ConfigDir)`: for Claude that is the session's own config dir (derived from `transcript_path` when bindings exist), for the others the default dir. It runs even when the input doesn't parse (falling back to the default dir), is silent (no `systemMessage`), and only logs a Warn on failure. Because the installed file is a stub that runs `confab skills show`, the instructions follow the binary; the refresh only rewrites a stub that differs (and writes nothing when it's current).
 
 **`list`, `save` route discovery through the `Provider` interface (CF-398).** Adding a new provider requires only `pkg/provider/<name>.go` + `<name>_discovery.go` — no changes in `cmd/`. `list`/`save` now **require** an explicit `--provider` (kata m9mb — no claude-code flag default). The machine-invoked `hook` command keeps a claude-code back-compat default (`cmd/hook.go`); `list` names every provider the same way in its save hint, with no provider special-cased (kata z0rt, ggmt).
 

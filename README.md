@@ -129,7 +129,7 @@ Codex stores rollouts under `~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl`
 
 ### Caveats
 
-- Bundled skills (`/retro`) install for Claude Code, Codex, OpenCode, and Cursor.
+- Bundled skills (`/retro`) install for Claude Code, Codex, OpenCode, and Cursor. The installed `SKILL.md` is a short stub; the agent runs `confab skills show retro --provider <name>` to get the instructions, so they always match your confab version. Each session start refreshes the stub.
 - GitHub commit/PR linking is wired for Claude Code, Codex, and Cursor. Claude also supports the GitHub MCP PR matcher; Codex uses Bash hooks.
 - Codex sync daemons shut down via parent-process liveness, not a `SessionEnd`/`Stop` hook.
 

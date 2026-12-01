@@ -39,7 +39,7 @@ go test -run TestName ./pkg/daemon/...  # Run a single test
 - **pkg/daemon/**: Background sync daemon with state management and parent process monitoring
 - **pkg/sync/**: Sync engine with client, tracker, and file management (handles incremental uploads)
 - **pkg/redactor/**: JSON-aware redaction of sensitive data before upload
-- **pkg/config/**: Configuration (Confabulous Code + Claude `settings.json` plumbing) and bundled skill templates installed into provider-local skill dirs (`~/.claude/skills/`, `~/.codex/skills/`, `~/.config/opencode/skills/`, `~/.cursor/skills/`)
+- **pkg/config/**: Configuration (Confabulous Code + Claude `settings.json` plumbing) and bundled skills (the installed `SKILL.md` stubs plus the payload `confab skills show` prints; stubs go into provider-local skill dirs: `~/.claude/skills/`, `~/.codex/skills/`, `~/.config/opencode/skills/`, `~/.cursor/skills/`)
 - **pkg/hookconfig/**: Per-provider hook install/uninstall for the settings-file providers — edits Claude `~/.claude/settings.json`, Codex `~/.codex/config.toml`, and Cursor `~/.cursor/hooks.json`. Claude's, Codex's, and Cursor's `InstallHooks` / `UninstallHooks` (in `pkg/provider`) delegate here. OpenCode does **not** use this package: it has no settings/config hooks, so `Opencode.InstallHooks` writes a TS plugin to `~/.config/opencode/plugins/` directly (see `pkg/provider/opencode.go`).
 - **pkg/http/**: HTTP client with zstd compression, auth, and retry logic
 - **pkg/provider/**: `Provider` interface + Claude Code / Codex / OpenCode / Cursor implementations. Owns session discovery (`ScanSessions`, `FindSessionByID`, `ExtractMetadata`, `DefaultCWD`), metadata extraction, Claude agent-ID parsing, hooks, paths, and Codex tree-walking. `claude_discovery.go` walks `~/.claude/projects/`; `codex_discovery.go` scans `~/.codex/sessions/`; `codex_state.go` reads Codex's local SQLite DB to walk subagent rollouts up to their root. OpenCode has no on-disk transcript file: `opencode_db.go` reads its local SQLite DB at `~/.local/share/opencode/opencode.db`, `opencode_collector.go` materializes complete `{info, parts}` messages into a local JSONL file, and `opencode_session.go` does the assembly + completeness gating (see OpenCode provider differences below). Cursor is file-first like Claude: `cursor.go` derives transcripts at `~/.cursor/projects/<workspace>/agent-transcripts/<id>/<id>.jsonl` and `cursor_subagents.go` captures subagent sidechains (see Cursor provider differences below). Cursor is auto-detected (`provider.DetectInstalled`) via `cursor-agent` on PATH or a present `~/.cursor` state dir. All `cmd/` discovery dispatch routes through this interface.
@@ -160,7 +160,9 @@ OpenCode has no settings/config hook system. Instead, `confab setup` installs a 
 Confabulous Code installs bundled skills for every configured provider: Claude Code uses `~/.claude/skills/`, Codex uses `~/.codex/skills/`, OpenCode uses `~/.config/opencode/skills/`, and Cursor uses `~/.cursor/skills/`.
 - `/retro`: Review and discuss session transcripts — user types `/retro <session-id> [question]`, the harness fetches the condensed transcript via `confab retro`, optionally reads local raw JSONL for richer data, and engages in discussion about the session.
 
-Skills are managed separately from hooks: `confab skills add/remove` (vs `confab hooks add/remove`).
+Skills use lazy disclosure (kata 9298): the installed `SKILL.md` is a stub telling the agent to run `confab skills show <name> --provider <p>`, which prints the full instructions (`config.BundledSkillPayload`), so they always match the binary. Every provider's SessionStart refreshes the stub (Claude into the session's own config dir), writing nothing when it is already current and backing up a differing file to `SKILL.md.bak`. There is no announcement on install.
+
+Skills are managed separately from hooks: `confab skills add/remove/show` (vs `confab hooks add/remove`).
 
 ## Releasing
 
