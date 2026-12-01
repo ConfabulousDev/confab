@@ -34,15 +34,9 @@ func runStatusCapture(t *testing.T, backendValid bool) string {
 	}
 
 	var out bytes.Buffer
-	origOut, origErr := rootCmd.OutOrStdout(), rootCmd.ErrOrStderr()
-	rootCmd.SetOut(&out)
-	rootCmd.SetErr(&out)
+	setRootOutput(t, &out)
 	rootCmd.SetArgs([]string{"status"})
-	t.Cleanup(func() {
-		rootCmd.SetOut(origOut)
-		rootCmd.SetErr(origErr)
-		rootCmd.SetArgs(nil)
-	})
+	t.Cleanup(func() { rootCmd.SetArgs(nil) })
 
 	output := captureStdout(t, func() {
 		_ = rootCmd.Execute()
@@ -61,8 +55,7 @@ func TestStatus_DropsProviderFlag(t *testing.T) {
 	t.Setenv("CONFAB_CLAUDE_DIR", filepath.Join(tmpDir, ".claude"))
 
 	var out bytes.Buffer
-	rootCmd.SetOut(&out)
-	rootCmd.SetErr(&out)
+	setRootOutput(t, &out)
 	rootCmd.SetArgs([]string{"status", "--provider", "codex"})
 	defer rootCmd.SetArgs(nil)
 
@@ -172,8 +165,7 @@ func TestStatus_CodexHooksNotOrphanedWithStateDir(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	rootCmd.SetOut(&out)
-	rootCmd.SetErr(&out)
+	setRootOutput(t, &out)
 	rootCmd.SetArgs([]string{"status"})
 	defer rootCmd.SetArgs(nil)
 
@@ -224,8 +216,7 @@ func TestStatus_BackendNotConfigured(t *testing.T) {
 	stubProviderDetect(t)
 
 	var out bytes.Buffer
-	rootCmd.SetOut(&out)
-	rootCmd.SetErr(&out)
+	setRootOutput(t, &out)
 	rootCmd.SetArgs([]string{"status"})
 	defer rootCmd.SetArgs(nil)
 

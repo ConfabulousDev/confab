@@ -25,9 +25,8 @@ Examples:
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Flag/arg errors happen before RunE and still show usage. A runtime
-		// failure is printed once by Execute, without the usage dump (kata 89e5).
+		// failure is printed once by run, without the usage dump (kata 89e5).
 		cmd.SilenceUsage = true
-		cmd.SilenceErrors = true
 		defer NotifyIfUpdateAvailable()
 		cfg, p, err := resolveSaveContext(saveProviderName, saveConfigDir)
 		if err != nil {

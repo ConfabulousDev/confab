@@ -272,13 +272,9 @@ func TestSaveCommand_UploadFailure_NoUsage(t *testing.T) {
 	t.Setenv("HOME", tmpDir)
 
 	var buf bytes.Buffer
-	origOut, origErr := rootCmd.OutOrStdout(), rootCmd.ErrOrStderr()
-	rootCmd.SetOut(&buf)
-	rootCmd.SetErr(&buf)
+	setRootOutput(t, &buf)
 	rootCmd.SetArgs([]string{"save", "--provider", "claude-code", sessionID})
 	t.Cleanup(func() {
-		rootCmd.SetOut(origOut)
-		rootCmd.SetErr(origErr)
 		rootCmd.SetArgs(nil)
 		// Undo the parsed --provider so later rootCmd tests see it unset.
 		f := saveCmd.Flags().Lookup("provider")

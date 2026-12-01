@@ -154,8 +154,9 @@ func (f *Fixture) AddSubagent(parentUUID, threadUUID string, opts SubagentOpts) 
 // AddSubagentNoEdge inserts a subagent-tagged thread row WITHOUT a parent
 // edge. Used by edge-race tests to model the window where Codex has
 // committed the new subagent's `threads` row but not yet committed the
-// matching `thread_spawn_edges` row. Pair with InsertEdgeLater to add the
-// edge after a delay (or omit to model "edge never appears").
+// matching `thread_spawn_edges` row. Pair with InsertEdge (called from
+// provider.SetWalkUpBeforeRetryHookForTest) to add the edge between retry
+// attempts, or omit it to model "edge never appears".
 func (f *Fixture) AddSubagentNoEdge(_ *testing.T, threadUUID string, opts SubagentOpts) *RolloutBuilder {
 	f.t.Helper()
 	if opts.ThreadSource == "" {
@@ -247,24 +248,19 @@ func (f *Fixture) DeleteRolloutFile(threadUUID string) {
 	}
 }
 
-// InsertEdgeLater schedules a parent→child edge insert after the given
-// delay. Used by WalkUpToRoot retry tests to simulate the spawn-vs-edge
-// race where the hook fires before Codex commits the edge.
-//
-// The goroutine inherits the fixture's t and will t.Errorf on failure
-// rather than crashing the test runner.
-func (f *Fixture) InsertEdgeLater(parentUUID, childUUID string, delay time.Duration) {
+// InsertEdge commits a parent→child edge in thread_spawn_edges. WalkUpToRoot
+// retry tests call it from provider.SetWalkUpBeforeRetryHookForTest to model
+// the spawn-vs-edge race deterministically: the edge appears between two
+// retry attempts, with no wall-clock sleep involved.
+func (f *Fixture) InsertEdge(parentUUID, childUUID string) {
 	f.t.Helper()
-	go func() {
-		time.Sleep(delay)
-		_, err := f.db.Exec(
-			`INSERT INTO thread_spawn_edges (parent_thread_id, child_thread_id, status) VALUES (?, ?, 'completed')`,
-			parentUUID, childUUID,
-		)
-		if err != nil {
-			f.t.Errorf("codextest: delayed-insert edge %s→%s: %v", parentUUID, childUUID, err)
-		}
-	}()
+	_, err := f.db.Exec(
+		`INSERT INTO thread_spawn_edges (parent_thread_id, child_thread_id, status) VALUES (?, ?, 'completed')`,
+		parentUUID, childUUID,
+	)
+	if err != nil {
+		f.t.Fatalf("codextest: insert edge %s→%s: %v", parentUUID, childUUID, err)
+	}
 }
 
 // RolloutBuilder is a small fluent helper for populating a rollout JSONL
