@@ -27,10 +27,12 @@ confab retro --output-dir "$RETRO_DIR" <session-id>
 ` + "```" + `
 
    This writes two files (response.json and transcript.xml) to the output
-   directory. Note the file paths printed to stderr — use those for later
+   directory and prints only their paths (on stderr) — use those for later
    Read calls.
 
-2. From the JSON metadata, note the "external_id" field. Search for a local
+2. Read response.json for the session metadata (title, cost, analytics,
+   smart recap). Its "transcript" field duplicates transcript.xml, so don't
+   read it there. Note the "external_id" field. Search for a local
    raw transcript that may contain richer data (full tool outputs, thinking
    blocks):
 
@@ -77,10 +79,12 @@ confab retro --output-dir "$RETRO_DIR" <session-id>
 ` + "```" + `
 
    This writes two files (response.json and transcript.xml) to the output
-   directory. Note the file paths printed to stderr — use those for later
+   directory and prints only their paths (on stderr) — use those for later
    Read calls.
 
-2. From the JSON metadata, note the "external_id" field. Search for a local
+2. Read response.json for the session metadata (title, cost, analytics,
+   smart recap). Its "transcript" field duplicates transcript.xml, so don't
+   read it there. Note the "external_id" field. Search for a local
    raw Codex rollout that may contain richer data (full tool outputs,
    reasoning events, and subagent metadata):
 

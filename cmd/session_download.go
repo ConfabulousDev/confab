@@ -35,6 +35,9 @@ Examples:
   confab session download abc123-uuid-here | jq '.type'`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// Flag/arg errors happen before RunE and still show usage. A runtime
+		// failure is printed once by run, without the usage dump (kata 3gjw).
+		cmd.SilenceUsage = true
 		defer NotifyIfUpdateAvailable()
 		return runSessionDownload(args[0], sessionDownloadOutputDir)
 	},
