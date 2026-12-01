@@ -520,14 +520,14 @@ func (p Cursor) IsHooksInstalled() (bool, error) {
 
 // InstallSkills installs confab's bundled skills (/retro) into ~/.cursor/skills/.
 // Cursor auto-loads global skills from <stateDir>/skills/ using the generic
-// SKILL.md template (kata 6kys addendum 2), so the existing reconcile path
-// works unchanged.
+// SKILL.md template (kata 6kys addendum 2), so the shared install path works
+// unchanged.
 func (p Cursor) InstallSkills() error {
 	stateDir, err := p.StateDir()
 	if err != nil {
 		return err
 	}
-	return config.ReconcileBundledSkills(stateDir, config.SkillProviderCursor)
+	return config.InstallBundledSkills(stateDir, config.SkillProviderCursor)
 }
 
 // UninstallSkills removes confab's bundled skills from ~/.cursor/skills/.

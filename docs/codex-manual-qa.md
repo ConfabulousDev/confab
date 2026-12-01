@@ -100,7 +100,6 @@ Run this checklist after significant provider changes. The goal is to preserve C
   ```
 - [ ] Confirm Claude has `~/.claude/skills/retro/SKILL.md`.
 - [ ] Confirm Codex has `~/.codex/skills/retro/SKILL.md` when Codex is detected or set up.
-- [ ] Confirm a pre-existing `~/.claude/skills/til/` (and Codex equivalent) is removed after `skills add` / session start.
 - [ ] Run a small `/retro <session-id>` flow and confirm output is unchanged.
 
 ## Path Override Smoke Test
