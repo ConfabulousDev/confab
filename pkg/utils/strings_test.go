@@ -153,6 +153,48 @@ func TestTruncateEnd(t *testing.T) {
 			maxLen:   2,
 			expected: "H...",
 		},
+		{
+			name:     "counts runes not bytes so CJK under the cap is unchanged",
+			input:    "修复认证错误",
+			maxLen:   6,
+			expected: "修复认证错误",
+		},
+		{
+			name:     "truncates CJK on a rune boundary",
+			input:    "修复认证错误并添加测试",
+			maxLen:   7,
+			expected: "修复认证...",
+		},
+		{
+			name:     "never splits an emoji",
+			input:    "🚀🚀🚀🚀🚀🚀",
+			maxLen:   5,
+			expected: "🚀🚀...",
+		},
+		{
+			name:     "collapses newlines and runs of whitespace to single spaces",
+			input:    "  first line\n\nsecond\tline  ",
+			maxLen:   50,
+			expected: "first line second line",
+		},
+		{
+			name:     "collapses whitespace before measuring",
+			input:    "a\n\n\n\n\n\nb",
+			maxLen:   4,
+			expected: "a b",
+		},
+		{
+			name:     "drops control characters that would corrupt a table row",
+			input:    "red\x1b[31m alert\x07",
+			maxLen:   50,
+			expected: "red[31m alert",
+		},
+		{
+			name:     "whitespace only becomes empty",
+			input:    " \n\t ",
+			maxLen:   10,
+			expected: "",
+		},
 	}
 
 	for _, tt := range tests {

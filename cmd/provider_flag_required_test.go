@@ -5,19 +5,19 @@ import (
 	"testing"
 )
 
-// TestListRequiresProviderFlag verifies `confab list` errors when --provider
-// is omitted (cobra required flag). m9mb removed the hardcoded claude-code
-// default; even a single-provider machine must pass --provider.
-func TestListRequiresProviderFlag(t *testing.T) {
-	rootCmd.SetArgs([]string{"list"})
-	defer rootCmd.SetArgs(nil)
+// TestListProviderFlagOptional verifies `confab list` no longer requires
+// --provider (dnat): without it, list covers every detected provider. save
+// still requires it (kata m9mb).
+func TestListProviderFlagOptional(t *testing.T) {
+	seedListSessions(t)
+	stubDetected(t)
 
-	err := rootCmd.Execute()
-	if err == nil {
-		t.Fatal("expected error when --provider omitted from list, got nil")
+	code, _, stderr := runList(t, "--local")
+	if code != 0 {
+		t.Fatalf("list without --provider must succeed; exit code = %d, stderr:\n%s", code, stderr)
 	}
-	if !strings.Contains(err.Error(), "provider") {
-		t.Errorf("expected required-flag error mentioning provider, got %q", err.Error())
+	if strings.Contains(stderr, "required flag") {
+		t.Errorf("--provider must not be a required flag on list: %s", stderr)
 	}
 }
 

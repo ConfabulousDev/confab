@@ -25,6 +25,9 @@ go test -run TestName ./pkg/daemon/...  # Run a single test
 ### Manual Mode
 - `confab save <session-id>`: Upload a specific session by ID
 
+### Listing
+- `confab list [--local] [--provider <name>] [-s <since>] [--wide]`: Lists local sessions joined with the default backend's sessions (`GET /api/v1/sessions/owned`, gated on the `session_list` capability), with PROVIDER, LOCAL ID and CONFAB ID columns. `--local` skips the backend; an unusable backend falls back to local rows with a stderr notice. See `cmd/README.md`.
+
 ### Retrieval
 - `confab session get-summary [--max-chars N] <id>`: Fetch a condensed session transcript from the backend API. Outputs pretty-printed JSON (metadata + transcript). Useful for piping to local AI tools for retrospection.
 - `confab session download [--output-dir <dir>] <id>`: Download raw JSONL transcript files. By default streams main transcript to stdout; with `--output-dir`, downloads all files (transcript + agents) to a directory.
@@ -64,7 +67,7 @@ One machine can point different provider config dirs at different backends. `con
 - **Runtime is derivation-based, not embedded.** Installed hook command strings are unchanged. A Claude hook derives its config dir from `transcript_path` (`<dir>/projects/<enc>/<id>.jsonl` → `ClaudeCode.ConfigDirFromTranscript`), canonicalizes it, and looks up the binding. Because setup and runtime canonicalize the *same* dir, the lookup matches by construction. A **no-bindings short-circuit** (`config.HasBindings`) means pure single-dir users skip derivation entirely and run an unchanged path.
 - **Leak-free.** A derived custom dir with no stored binding yields `ErrNoBinding`: the daemon stays unauthenticated (retries; **never** falls back to the default backend) and commit/PR links are skipped — a custom-dir session never silently syncs to the wrong backend.
 - **Install retarget.** `provider.GetWithDir(name, dir)` returns a provider whose `StateDir()` is the override; `InstallHooks` passes `p.SettingsPath()` to the `pkg/hookconfig` functions (which take an explicit `settingsPath` and use `config.*SettingsAt`), so installation honors the custom dir with no env mutation.
-- **Scope.** claude-code only this ticket. Codex (derive from rollout `sessions/` path) and OpenCode (config dir ≠ data dir, so the templated plugin must pass it explicitly) are fast-follows; the config/daemon/binding core is already provider-agnostic. `GetWithDir` errors for codex/opencode/cursor until then. `confab save` (kata z0rt) and the retrieval commands (`session *`, `retro`; kata szwk) accept `--provider` + `--config-dir` to target a binding; `confab list` and other offline commands remain default-dir only.
+- **Scope.** claude-code only this ticket. Codex (derive from rollout `sessions/` path) and OpenCode (config dir ≠ data dir, so the templated plugin must pass it explicitly) are fast-follows; the config/daemon/binding core is already provider-agnostic. `GetWithDir` errors for codex/opencode/cursor until then. `confab save` (kata z0rt) and the retrieval commands (`session *`, `retro`; kata szwk) accept `--provider` + `--config-dir` to target a binding; `confab list` (which joins in only the default backend) and the offline commands remain default-dir only.
 
 ### Claude workflow subagent files (CF-533)
 
@@ -115,7 +118,7 @@ Confabulous Code installs four hook bundles in `~/.claude/settings.json` (see `p
 - `PostToolUse` (same matchers): links resulting GitHub artifacts back to the Confabulous Code session
 - `UserPromptSubmit`: re-spawns the daemon if it died between turns
 
-The installed Claude `session-start`/`session-end` command strings now carry an explicit `--provider claude-code` (kata m9mb), matching codex/cursor. The idempotency/uninstall matchers gate on `Contains "hook session-start"/"session-end"`, so they still match both the new shape and old no-flag installs. The machine-invoked `confab hook` command keeps a `claude-code` default (`cmd/hook.go`) as a back-compat safety net for installs predating the migration; the user-facing `confab list`/`save` commands instead **require** an explicit `--provider` (no claude-code default).
+The installed Claude `session-start`/`session-end` command strings now carry an explicit `--provider claude-code` (kata m9mb), matching codex/cursor. The idempotency/uninstall matchers gate on `Contains "hook session-start"/"session-end"`, so they still match both the new shape and old no-flag installs. The machine-invoked `confab hook` command keeps a `claude-code` default (`cmd/hook.go`) as a back-compat safety net for installs predating the migration; the user-facing `confab save` command instead **requires** an explicit `--provider` (no claude-code default); `confab list` takes it optionally and covers every detected provider without it (kata dnat).
 
 The daemon also monitors its parent PID and shuts down if Claude Code exits unexpectedly.
 

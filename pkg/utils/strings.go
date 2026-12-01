@@ -1,6 +1,10 @@
 package utils
 
-import "time"
+import (
+	"strings"
+	"time"
+	"unicode"
+)
 
 // TruncateSecret safely truncates a secret string for display.
 // Returns a string like "abc123...wxyz" showing prefix and suffix.
@@ -18,16 +22,27 @@ func TruncateSecret(s string, prefixLen, suffixLen int) string {
 	return s[:prefixLen] + "..." + s[len(s)-suffixLen:]
 }
 
-// TruncateEnd shortens a string for display by keeping the beginning
-// and adding ellipsis at the end if it exceeds maxLen
+// TruncateEnd prepares a string for one table cell: it collapses every run
+// of whitespace (including newlines) to a single space, trims the ends, drops
+// other control characters, and then keeps at most maxLen runes, ending in
+// "..." when it had to cut. It counts runes, not bytes, so it never splits a
+// multi-byte character. maxLen below 4 is treated as 4.
 func TruncateEnd(s string, maxLen int) string {
 	if maxLen < 4 {
 		maxLen = 4
 	}
-	if len(s) <= maxLen {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && !unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	runes := []rune(s)
+	if len(runes) <= maxLen {
 		return s
 	}
-	return s[:maxLen-3] + "..."
+	return string(runes[:maxLen-3]) + "..."
 }
 
 // HTTP client timeouts
