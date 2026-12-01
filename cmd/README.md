@@ -32,7 +32,7 @@ CLI command layer built on [Cobra](https://github.com/spf13/cobra). Each file de
 | `save_opencode.go` | OpenCode offline-save wiring (kata t6d5). `opencodeOfflineRegistrar` is the offline counterpart to the daemon's `opencodeRegistrar`: it satisfies `provider.OpencodeDescendantRegistrar` so the same `Opencode.DiscoverDescendants` seam drives descendant capture, but `RegisterOpencodeChild` materializes each child **synchronously** (one-shot `provider.MaterializeOpenCodeSession`) before registering it as a path-encoded agent sidechain — no background collector. Capability gating reuses the engine's cached `OpencodeChildFilesAllowed` (the `opencode_subagent_files` flag), so an old backend never receives unsupported files. `setupOpencodeSaveEngine` is a no-op for non-OpenCode providers. |
 | `install.go` | Copy binary to `~/.local/bin/` |
 | `update.go` | Check/install updates from GitHub Releases |
-| `retro.go` | `confab retro` — fetch session transcript for retrospective (invoked by /retro skill) |
+| `retro.go` | `confab retro` — fetch session transcript for retrospective (invoked by /retro skill). Prints the JSON response to stdout; with `--output-dir` it writes `response.json` + `transcript.xml` **instead** (stdout stays empty, the written paths go to stderr) so the skill's Bash call doesn't dump the whole transcript (kata 3gjw). |
 | `session.go` | Parent command for session subcommands (`confab session <cmd>`). Owns the persistent `--provider`/`--config-dir` binding-selection flags shared by all three subcommands (kata szwk). |
 | `session_get_summary.go` | `confab session get-summary` — fetch condensed session transcript from backend |
 | `session_download.go` | `confab session download` — download raw JSONL transcript files from backend |
@@ -118,7 +118,7 @@ This is a cross-cutting change spanning multiple packages:
 - **Hook commands parse stdin via `p.ParseSessionHook(r)`.** Returns the provider-agnostic `provider.HookInput` view. Session hooks also validate `transcript_path`.
 - **Hooks no-op while sync is disabled.** Never add a hook subcommand without adding it to the gate list in `hook.go`; `TestEveryHookIsSilentNoopWhileDisabled` fails on a sixth subcommand. Manual commands (`save`, `session …`, `retro`) are deliberately not gated.
 - **Hook handlers must always output valid JSON**, even on error. An error should produce a response with `continue: true` rather than crashing with no output.
-- **Commands use `RunE` (not `Run`)** to return errors. `Execute` prints a returned error once (`Error: <msg>`) and exits 1; cobra itself is silenced at the root, so a command must not print the error it returns. Set `SilenceUsage` in `RunE` when a runtime failure should not dump usage.
+- **Commands use `RunE` (not `Run`)** to return errors. `Execute` prints a returned error once (`Error: <msg>`) and exits 1; cobra itself is silenced at the root, so a command must not print the error it returns. Set `SilenceUsage` in `RunE` when a runtime failure should not dump usage: `save` (kata 89e5) and the retrieval commands `retro`, `session get-summary`/`download`/`list-files` (kata 3gjw) do, so e.g. an unknown session prints one `Error: session not found` line.
 
 ## Design Decisions
 

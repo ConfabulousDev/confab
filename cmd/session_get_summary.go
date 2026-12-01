@@ -32,6 +32,9 @@ Examples:
   confab session get-summary --max-chars 5000 abc123-uuid-here`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// Flag/arg errors happen before RunE and still show usage. A runtime
+		// failure is printed once by run, without the usage dump (kata 3gjw).
+		cmd.SilenceUsage = true
 		defer NotifyIfUpdateAvailable()
 		return runSessionGetSummary(args[0], sessionGetSummaryMaxChars)
 	},

@@ -1,5 +1,5 @@
 // ABOUTME: Tests for the confab retro command.
-// ABOUTME: Validates --output-dir file writing (JSON + transcript extraction) and directory creation.
+// ABOUTME: Validates stdout-only output, --output-dir file writing (quiet stdout), and directory creation.
 package cmd
 
 import (
@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -29,9 +30,18 @@ func TestRunRetro_StdoutOnly(t *testing.T) {
 	}
 	t.Setenv("CONFAB_CONFIG_PATH", cfgPath)
 
-	// Empty outputDir means stdout only — no files should be written
-	if err := runRetro("uuid-123", 0, ""); err != nil {
-		t.Fatalf("runRetro() error = %v", err)
+	// Empty outputDir means stdout only — the JSON response is printed.
+	var runErr error
+	out := captureStdout(t, func() { runErr = runRetro("uuid-123", 0, "") })
+	if runErr != nil {
+		t.Fatalf("runRetro() error = %v", runErr)
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("stdout is not the JSON response: %v (stdout=%q)", err, out)
+	}
+	if _, ok := parsed["transcript"]; !ok {
+		t.Error("stdout JSON missing 'transcript' field")
 	}
 }
 
@@ -63,9 +73,24 @@ func TestRunRetro_OutputDir(t *testing.T) {
 	}
 	t.Setenv("CONFAB_CONFIG_PATH", cfgPath)
 
-	err := runRetro("uuid-123", 0, outputDir)
-	if err != nil {
-		t.Fatalf("runRetro() error = %v", err)
+	// With --output-dir the response goes to files only: stdout stays empty so
+	// the /retro skill's Bash call doesn't dump the whole transcript into the
+	// agent's context. The written paths are reported on stderr instead.
+	var runErr error
+	var stdout string
+	stderr := captureStderr(t, func() {
+		stdout = captureStdout(t, func() { runErr = runRetro("uuid-123", 0, outputDir) })
+	})
+	if runErr != nil {
+		t.Fatalf("runRetro() error = %v", runErr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty when --output-dir is set", stdout)
+	}
+	for _, name := range []string{"response.json", "transcript.xml"} {
+		if !strings.Contains(stderr, filepath.Join(outputDir, name)) {
+			t.Errorf("stderr %q does not report written path %s", stderr, name)
+		}
 	}
 
 	// Check response.json was written

@@ -7,6 +7,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/ConfabulousDev/confab/pkg/config"
+	"github.com/spf13/cobra"
 )
 
 // setRootOutput points rootCmd's cobra output (usage, help) at w and, on
@@ -134,5 +137,69 @@ func TestRootRun_SuccessReturnsZero(t *testing.T) {
 	}
 	if stderr != "" {
 		t.Errorf("a successful command must not write to stderr, got %q", stderr)
+	}
+}
+
+// A runtime failure in a retrieval command (an unknown session) must print one
+// "Error: session not found" line and no usage dump, so the /retro skill's
+// Bash call sees just the error (kata 3gjw).
+func TestRootRun_RetrievalRuntimeFailurePrintsOneErrorLineWithoutUsage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"Session not found"}`))
+	}))
+	defer server.Close()
+	t.Cleanup(func() {
+		// RunE sets SilenceUsage on the command; undo it so later rootCmd
+		// tests (an arg error must still show usage) see the default.
+		for _, c := range []*cobra.Command{retroCmd, sessionGetSummaryCmd, sessionDownloadCmd, sessionListFilesCmd} {
+			c.SilenceUsage = false
+		}
+	})
+
+	for _, args := range [][]string{
+		{"retro", "no-such-session"},
+		{"session", "get-summary", "no-such-session"},
+		{"session", "download", "no-such-session"},
+		{"session", "list-files", "no-such-session"},
+	} {
+		t.Run(strings.Join(args[:len(args)-1], " "), func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			autoUpdate := false
+			seedConfig(t, config.UploadConfig{BackendURL: server.URL, APIKey: "test-key", AutoUpdate: &autoUpdate})
+
+			code, stderr := runCapturingStderr(t, args)
+
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if n := strings.Count(stderr, "session not found"); n != 1 {
+				t.Errorf("error message must print exactly once, printed %d times:\n%s", n, stderr)
+			}
+			if got := errorLines(stderr); len(got) != 1 || got[0] != "Error: session not found" {
+				t.Errorf("Error: lines = %q, want exactly %q", got, "Error: session not found")
+			}
+			if strings.Contains(stderr, "Usage:") {
+				t.Errorf("a runtime retrieval failure must not print usage:\n%s", stderr)
+			}
+		})
+	}
+}
+
+// An argument error in a retrieval command happens before RunE, so it must
+// still show usage, with the message printed once (kata 3gjw boundary).
+func TestRootRun_RetrievalArgErrorStillShowsUsage(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	code, stderr := runCapturingStderr(t, []string{"retro"})
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "Usage:") {
+		t.Errorf("an argument error must still show usage:\n%s", stderr)
+	}
+	if got := errorLines(stderr); len(got) != 1 {
+		t.Errorf("want exactly one Error: line, got %q", got)
 	}
 }
