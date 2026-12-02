@@ -68,14 +68,9 @@ func TestDaemonStopsOnContextCancel(t *testing.T) {
 	// Cancel context
 	cancel()
 
-	select {
-	case err := <-errCh:
-		// Should exit cleanly (nil error from shutdown)
-		if err != nil {
-			t.Logf("daemon exited with error (expected for this test setup): %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("daemon did not exit on context cancel")
+	// Should exit cleanly (nil error from shutdown)
+	if err := waitExit(t, errCh, "daemon did not exit on context cancel"); err != nil {
+		t.Logf("daemon exited with error (expected for this test setup): %v", err)
 	}
 }
 
@@ -116,12 +111,7 @@ func TestDaemonStopsOnStopChannel(t *testing.T) {
 	// Call Stop()
 	d.Stop()
 
-	select {
-	case <-errCh:
-		// Success - daemon exited
-	case <-time.After(2 * time.Second):
-		t.Fatal("daemon did not exit on Stop()")
-	}
+	waitExit(t, errCh, "daemon did not exit on Stop()")
 }
 
 // TestStopIdempotent verifies that Stop() can be called multiple times without panicking.
@@ -151,12 +141,7 @@ func TestStopIdempotent(t *testing.T) {
 	d.Stop()
 	d.Stop()
 
-	select {
-	case <-errCh:
-		// Success - daemon exited
-	case <-time.After(2 * time.Second):
-		t.Fatal("daemon did not exit on Stop()")
-	}
+	waitExit(t, errCh, "daemon did not exit on Stop()")
 }
 
 // TestWaitForTranscriptRespectsContext verifies waitForTranscript exits on context cancel.
@@ -199,16 +184,12 @@ func TestWaitForTranscriptRespectsContext(t *testing.T) {
 	// Cancel context while waiting for transcript
 	cancel()
 
-	select {
-	case err := <-errCh:
-		if err == nil {
-			t.Error("expected error when context cancelled during waitForTranscript")
-		}
-		// Should mention context or waiting
-		t.Logf("daemon exited with: %v", err)
-	case <-time.After(2 * time.Second):
-		t.Fatal("daemon did not exit when context cancelled during waitForTranscript")
+	err := waitExit(t, errCh, "daemon did not exit when context cancelled during waitForTranscript")
+	if err == nil {
+		t.Error("expected error when context cancelled during waitForTranscript")
 	}
+	// Should mention context or waiting
+	t.Logf("daemon exited with: %v", err)
 }
 
 // TestWaitForTranscriptRespectsStopChannel verifies waitForTranscript exits on Stop().
@@ -249,15 +230,11 @@ func TestWaitForTranscriptRespectsStopChannel(t *testing.T) {
 	// Stop while waiting for transcript
 	d.Stop()
 
-	select {
-	case err := <-errCh:
-		if err == nil {
-			t.Error("expected error when stopped during waitForTranscript")
-		}
-		t.Logf("daemon exited with: %v", err)
-	case <-time.After(2 * time.Second):
-		t.Fatal("daemon did not exit when stopped during waitForTranscript")
+	err := waitExit(t, errCh, "daemon did not exit when stopped during waitForTranscript")
+	if err == nil {
+		t.Error("expected error when stopped during waitForTranscript")
 	}
+	t.Logf("daemon exited with: %v", err)
 }
 
 func TestWriteInboxEvent(t *testing.T) {
@@ -606,17 +583,9 @@ func TestShutdownTimeout(t *testing.T) {
 	// Wait for the initial sync to start. Once a chunk request has been served
 	// the main loop is inside its first tick, so the Stop below is only handled
 	// after init and that sync have returned: the engine is initialized at
-	// shutdown and the final sync goroutine runs. Poll instead of sleeping a
-	// fixed amount, so a loaded machine can't eat the margin.
-	deadline := time.Now().Add(10 * time.Second)
-	for chunkCount.Load() == 0 {
-		if time.Now().After(deadline) {
-			cancel()
-			<-errCh
-			t.Fatal("timed out waiting for the initial sync to upload a chunk")
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	// shutdown and the final sync goroutine runs.
+	waitFor(t, func() bool { return chunkCount.Load() > 0 },
+		"timed out waiting for the initial sync to upload a chunk")
 
 	// Queue a session_end event so the final sync goroutine has a request the
 	// backend will hold. This is the path Run stores in d.state.InboxPath.
@@ -640,11 +609,7 @@ func TestShutdownTimeout(t *testing.T) {
 	d.Stop()
 
 	// Hang guard only; deliberately far above shutdownTimeout.
-	select {
-	case <-errCh:
-	case <-time.After(10 * time.Second):
-		t.Fatal("shutdown hung - timeout did not work")
-	}
+	waitExit(t, errCh, "shutdown hung - timeout did not work")
 	elapsed := time.Since(shutdownStart)
 	t.Logf("shutdown completed in %v (timeout was %v)", elapsed, shutdownTimeout)
 
@@ -665,7 +630,7 @@ func TestShutdownTimeout(t *testing.T) {
 	// returned; wait for it rather than checking once.
 	select {
 	case <-eventArrived:
-	case <-time.After(10 * time.Second):
+	case <-time.After(daemonWaitTimeout):
 		t.Error("session_end request never reached the backend; the slow final-sync path was not exercised")
 	}
 }
@@ -784,8 +749,8 @@ func TestMonitorParentSignalsOnDeath(t *testing.T) {
 	select {
 	case <-d.parentDeathCh:
 		// success
-	case <-time.After(1 * time.Second):
-		t.Fatal("monitorParent did not signal within 1s")
+	case <-time.After(daemonWaitTimeout):
+		t.Fatal("monitorParent did not signal on parent death")
 	}
 }
 
@@ -812,8 +777,8 @@ func TestMonitorParentExitsOnStop(t *testing.T) {
 
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("monitorParent did not exit within 2s of stopCh close")
+	case <-time.After(daemonWaitTimeout):
+		t.Fatal("monitorParent did not exit after stopCh close")
 	}
 
 	select {
@@ -844,8 +809,8 @@ func TestMonitorParentExitsOnContext(t *testing.T) {
 
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("monitorParent did not exit within 2s of context cancel")
+	case <-time.After(daemonWaitTimeout):
+		t.Fatal("monitorParent did not exit after context cancel")
 	}
 
 	select {

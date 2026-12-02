@@ -113,6 +113,8 @@ Override `shutdownTimeout` and `parentCheckInterval` (package vars) in tests for
 
 Don't sleep a fixed time and then assert what the daemon did: under CPU or fsync load the daemon's startup (state-file save, first request) can take far longer than a sync interval (kata c8bv). Wait on observed state instead, either with `waitFor(t, cond, msg)` in `integration_test.go`, which polls up to the generous `daemonWaitTimeout`, or with a channel the mock server closes. Give the daemon a cancel-only context, because a short `context.WithTimeout` can end `Run` before the work under test happens.
 
+Shutdown's final sync only runs once the daemon has initialised with the backend, so a test that cancels must first wait for at least the init it relies on (kata kehz). For an absence check ("nothing more was uploaded", "the daemon is still running"), first `waitFor` a positive witness such as the init or the first chunk. Then a short sleep is acceptable, with a comment saying it can only weaken the check, never fail it. Bound a wait for `Run` to return with `waitExit(t, errCh, msg)` (`daemonWaitTimeout`), not a tight `time.After`. A test about the daemon exiting on its own keeps a cancel-only context, so only the daemon's own exit can satisfy it.
+
 ## Dependencies
 
 **Uses:** `pkg/sync`, `pkg/provider`, `pkg/config`, `pkg/confabpath`, `pkg/http`, `pkg/types`, `pkg/logger`
