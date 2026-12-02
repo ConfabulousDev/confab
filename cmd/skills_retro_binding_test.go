@@ -39,10 +39,9 @@ func (b *retroCountingBackend) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
 // shellWords tokenizes a command line's arguments exactly as sh would, so the
 // test exercises the rendered quoting rather than a hand-rolled parser.
-func shellWords(t *testing.T, args string, env ...string) []string {
+func shellWords(t *testing.T, args string) []string {
 	t.Helper()
 	cmd := exec.Command("sh", "-c", `printf '%s\000' `+args)
-	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("sh tokenize %q: %v", args, err)
@@ -68,7 +67,8 @@ func commandArgs(t *testing.T, text, prefix string) string {
 
 // runInstalledRetroStub follows the /retro stub installed by p exactly as the
 // agent would: run the stub's `confab skills show` command, then the
-// payload's `confab retro` command for sessionID.
+// payload's `confab retro` command for sessionID. It also parses the payload's
+// `confab session download` command and checks it targets the same binding.
 func runInstalledRetroStub(t *testing.T, p provider.Provider, sessionID string) {
 	t.Helper()
 	if err := p.InstallSkills(); err != nil {
@@ -100,18 +100,37 @@ func runInstalledRetroStub(t *testing.T, p provider.Provider, sessionID string) 
 		retroProviderName, retroConfigDir, retroOutputDir = origRetroProvider, origRetroConfigDir, origRetroOutputDir
 	})
 	retroLine := strings.ReplaceAll(commandArgs(t, payload.String(), "confab retro "), "<session-id>", sessionID)
-	if err := retroCmd.ParseFlags(shellWords(t, retroLine, "RETRO_DIR="+filepath.Join(t.TempDir(), "retro"))); err != nil {
+	if err := retroCmd.ParseFlags(shellWords(t, retroLine)); err != nil {
 		t.Fatalf("parse retro flags: %v", err)
 	}
 	args := retroCmd.Flags().Args()
 	if len(args) != 1 || args[0] != sessionID {
 		t.Fatalf("retro positional args = %q, want [%s]", args, sessionID)
 	}
+	t.Setenv("TMPDIR", t.TempDir())
 	captureStderr(t, func() {
-		if err := runRetro(args[0], retroMaxChars, retroOutputDir); err != nil {
+		if err := runRetro(args[0], retroOutputDir); err != nil {
 			t.Errorf("confab retro %s: %v", retroLine, err)
 		}
 	})
+
+	// The on-demand raw download must target the same binding as retro.
+	origSessionProvider, origSessionConfigDir, origDownloadDir := sessionProviderName, sessionConfigDir, sessionDownloadOutputDir
+	t.Cleanup(func() {
+		sessionProviderName, sessionConfigDir, sessionDownloadOutputDir = origSessionProvider, origSessionConfigDir, origDownloadDir
+	})
+	downloadLine := strings.NewReplacer("<session-id>", sessionID, "<retro-dir>", t.TempDir()).
+		Replace(commandArgs(t, payload.String(), "confab session download "))
+	if err := sessionDownloadCmd.ParseFlags(shellWords(t, downloadLine)); err != nil {
+		t.Fatalf("parse session download flags: %v", err)
+	}
+	if sessionProviderName != retroProviderName || sessionConfigDir != retroConfigDir {
+		t.Errorf("session download targets (%q, %q), want retro's (%q, %q)",
+			sessionProviderName, sessionConfigDir, retroProviderName, retroConfigDir)
+	}
+	if dlArgs := sessionDownloadCmd.Flags().Args(); len(dlArgs) != 1 || dlArgs[0] != sessionID {
+		t.Errorf("session download positional args = %q, want [%s]", dlArgs, sessionID)
+	}
 }
 
 // TestRetroStubRoutesToItsConfigDirBackend (kata jpdh): the stub installed into

@@ -23,11 +23,11 @@ func mustStub(t *testing.T, providerName, configDir, name string) string {
 	return stub
 }
 
-func mustPayload(t *testing.T, providerName, configDir, name string) string {
+func mustPayload(t *testing.T, providerName, configDir, stateDir, name string) string {
 	t.Helper()
-	payload, err := BundledSkillPayload(providerName, configDir, name)
+	payload, err := BundledSkillPayload(providerName, configDir, stateDir, name)
 	if err != nil {
-		t.Fatalf("BundledSkillPayload(%q, %q, %q): %v", providerName, configDir, name, err)
+		t.Fatalf("BundledSkillPayload(%q, %q, %q, %q): %v", providerName, configDir, stateDir, name, err)
 	}
 	return payload
 }
@@ -52,7 +52,7 @@ func TestRetroStubTellsAgentToRunSkillsShow(t *testing.T) {
 				"---\nname: retro\n",
 				"disable-model-invocation: true",
 				"argument-hint: <session-id> [optional question or focus]",
-				"allowed-tools: Bash(confab skills show *), Bash(confab retro *), Read, Glob",
+				"allowed-tools: Bash(confab skills show *), Bash(confab retro *), Bash(confab session download *), Read, Glob",
 				"confab skills show retro --provider " + p + "\n",
 				"$ARGUMENTS",
 			} {
@@ -72,45 +72,78 @@ func TestRetroStubTellsAgentToRunSkillsShow(t *testing.T) {
 	}
 }
 
-// TestRetroPayloadRendersPerProvider: the payload is the instructions body
-// (no frontmatter), and the local raw transcript hint is provider-specific:
-// Codex points at its rollouts, everyone else at the Claude projects glob.
+// TestRetroPayloadRendersPerProvider (kata jvwq): every provider's payload
+// fetches with a bare `confab retro` (it picks its own output dir), offers the
+// raw download on demand, and states what the condensed transcript holds.
+// Only Claude and Codex get a local raw glob, rooted at the provider's state
+// dir; Cursor and OpenCode go straight to the download.
 func TestRetroPayloadRendersPerProvider(t *testing.T) {
-	const claudeGlob = "Glob: ~/.claude/projects/**/<external_id>.jsonl"
-	const codexGlob = "Glob: ~/.codex/sessions/**/rollout-*<external_id>.jsonl"
+	stateDir := filepath.Join(t.TempDir(), "state dir")
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	canon := pathcanon.CanonicalDir(stateDir)
+	claudeGlob := "Glob: " + filepath.Join(canon, "projects", "**", "<external_id>.jsonl")
+	codexGlob := "Glob: " + filepath.Join(canon, "sessions", "**", "rollout-*<external_id>.jsonl")
 	tests := []struct {
-		provider, wantGlob, wantNot, wantTail string
+		provider, wantGlob string
 	}{
-		{SkillProviderClaude, claudeGlob, codexGlob, "Read transcript.xml or the local raw\ntranscript if available."},
-		{SkillProviderCodex, codexGlob, claudeGlob, "Read transcript.xml or the local raw\nrollout if available."},
-		{SkillProviderOpencode, claudeGlob, codexGlob, "Read transcript.xml or the local raw\ntranscript if available."},
-		{SkillProviderCursor, claudeGlob, codexGlob, "Read transcript.xml or the local raw\ntranscript if available."},
+		{SkillProviderClaude, claudeGlob},
+		{SkillProviderCodex, codexGlob},
+		{SkillProviderOpencode, ""},
+		{SkillProviderCursor, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.provider, func(t *testing.T) {
-			payload := mustPayload(t, tc.provider, "", retroSkillName)
+			payload := mustPayload(t, tc.provider, "", stateDir, retroSkillName)
 			if strings.HasPrefix(payload, "---") || strings.Contains(payload, "allowed-tools:") {
 				t.Errorf("payload must not carry frontmatter:\n%s", payload)
 			}
 			for _, want := range []string{
 				"The user wants to retrospect on a session",
-				"confab retro --provider " + tc.provider + ` --output-dir "$RETRO_DIR" <session-id>`,
-				tc.wantGlob,
-				tc.wantTail,
+				"\nconfab retro --provider " + tc.provider + " <session-id>\n",
+				"\nconfab session download --provider " + tc.provider + " --output-dir <retro-dir>/raw <session-id>\n",
+				"including thinking",
+				"tool inputs or outputs",
 			} {
 				if !strings.Contains(payload, want) {
 					t.Errorf("payload for %s must contain %q; got:\n%s", tc.provider, want, payload)
 				}
 			}
-			if strings.Contains(payload, tc.wantNot) {
-				t.Errorf("payload for %s must not contain %q", tc.provider, tc.wantNot)
+			if tc.wantGlob != "" && !strings.Contains(payload, tc.wantGlob) {
+				t.Errorf("payload for %s must contain %q; got:\n%s", tc.provider, tc.wantGlob, payload)
+			}
+			if tc.wantGlob == "" && strings.Contains(payload, "Glob:") {
+				t.Errorf("payload for %s must have no local raw glob; got:\n%s", tc.provider, payload)
+			}
+			for _, stale := range []string{
+				"$ARGUMENTS",      // not substituted when printed by `confab skills show`
+				"RETRO_DIR",       // retro picks its own dir
+				"/tmp/retro",      // ditto
+				"--max-chars",     // removed
+				"thinking blocks", // thinking is already in the condensed transcript
+				"~/.claude",       // the glob is rooted at the real state dir
+				"~/.codex",
+				`"transcript" field`, // response.json no longer carries it
+			} {
+				if strings.Contains(payload, stale) {
+					t.Errorf("payload for %s must not contain %q; got:\n%s", tc.provider, stale, payload)
+				}
 			}
 		})
 	}
 }
 
+// TestBundledSkillPayloadRequiresStateDir: the local raw glob is rooted at
+// the state dir, so rendering without one is an error, not a glob at "/".
+func TestBundledSkillPayloadRequiresStateDir(t *testing.T) {
+	if _, err := BundledSkillPayload(SkillProviderCodex, "", "", retroSkillName); err == nil {
+		t.Error("BundledSkillPayload with an empty stateDir: want error")
+	}
+}
+
 func TestBundledSkillRenderersRejectUnknownSkill(t *testing.T) {
-	if _, err := BundledSkillPayload(SkillProviderClaude, "", "nope"); err == nil || !strings.Contains(err.Error(), "nope") {
+	if _, err := BundledSkillPayload(SkillProviderClaude, "", t.TempDir(), "nope"); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("BundledSkillPayload(unknown) error = %v, want an error naming the skill", err)
 	}
 	if _, err := bundledSkillStub(SkillProviderClaude, "", "nope"); err == nil {
@@ -448,14 +481,21 @@ func TestRetroStubBakesCanonicalDirForSymlink(t *testing.T) {
 }
 
 // TestRetroPayloadCarriesProviderAndConfigDir: the payload's `confab retro`
-// command carries the same --provider/--config-dir the stub passed to
-// `confab skills show`, so the fetch targets the stub's binding.
+// and `confab session download` commands carry the same --provider and
+// --config-dir the stub passed to `confab skills show`, so both fetch from the
+// stub's binding, and the Claude glob is rooted at that config dir.
 func TestRetroPayloadCarriesProviderAndConfigDir(t *testing.T) {
 	dir := t.TempDir()
-	payload := mustPayload(t, SkillProviderClaude, dir, retroSkillName)
-	want := "confab retro --provider claude-code --config-dir '" + pathcanon.CanonicalDir(dir) + `' --output-dir "$RETRO_DIR" <session-id>`
-	if !strings.Contains(payload, want) {
-		t.Errorf("payload must contain %q; got:\n%s", want, payload)
+	canon := pathcanon.CanonicalDir(dir)
+	payload := mustPayload(t, SkillProviderClaude, dir, dir, retroSkillName)
+	for _, want := range []string{
+		"\nconfab retro --provider claude-code --config-dir '" + canon + "' <session-id>\n",
+		"\nconfab session download --provider claude-code --config-dir '" + canon + "' --output-dir <retro-dir>/raw <session-id>\n",
+		"Glob: " + filepath.Join(canon, "projects", "**", "<external_id>.jsonl"),
+	} {
+		if !strings.Contains(payload, want) {
+			t.Errorf("payload must contain %q; got:\n%s", want, payload)
+		}
 	}
 }
 

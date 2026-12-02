@@ -16,7 +16,7 @@ name: retro
 description: Review and discuss a session transcript
 disable-model-invocation: true
 argument-hint: <session-id> [optional question or focus]
-allowed-tools: Bash(confab skills show *), Bash(confab retro *), Read, Glob
+allowed-tools: Bash(confab skills show *), Bash(confab retro *), Bash(confab session download *), Read, Glob
 ---
 
 Run this command and follow the instructions it prints:
@@ -29,49 +29,42 @@ The arguments for those instructions are: $ARGUMENTS
 `))
 
 // retroPayload is the full /retro instructions printed by
-// `confab skills show retro`. Only the local raw transcript hint differs by
-// provider: Codex points at its rollouts, everyone else at the Claude
-// projects glob.
+// `confab skills show retro`. The fetch and the raw download carry the
+// target's flags, so both read the stub's backend binding. Claude and Codex
+// also get a local raw-transcript glob rooted at their state dir (RawGlob);
+// Cursor and OpenCode go straight to the download.
 var retroPayload = template.Must(template.New("retro-payload").Parse(`The user wants to retrospect on a session — review what happened, extract
 learnings, identify patterns, or critique the approach.
 
-Parse "$ARGUMENTS": the first whitespace-delimited token is the session ID,
-everything after it is the user's question or focus area (may be empty).
+These instructions came with the arguments /retro was invoked with: the first
+whitespace-delimited token is the session ID, and everything after it is the
+user's question or focus area (it may be empty).
 
-1. Fetch the condensed transcript and write output files. Pick a stable
-   output directory with a timestamp so repeated retros don't overwrite
-   each other, and reuse it for retries:
+1. Fetch the session:
 
 ` + "```bash" + `
-RETRO_DIR="/tmp/retro-$(date +%s)"
-confab retro {{.Flags}} --output-dir "$RETRO_DIR" <session-id>
+confab retro {{.Flags}} <session-id>
 ` + "```" + `
 
-   This writes two files (response.json and transcript.xml) to the output
-   directory and prints only their paths (on stderr) — use those for later
-   Read calls.
+   This writes two files, response.json and transcript.xml, to a new
+   temporary directory and prints their paths on stderr; nothing is printed
+   on stdout. Use those paths for later Read calls. Below, <retro-dir> means
+   the directory they are in.
 
-2. Read response.json for the session metadata (title, cost, analytics,
-   smart recap). Its "transcript" field duplicates transcript.xml, so don't
-   read it there. Note the "external_id" field. Search for a local
-{{- if .IsCodex}}
-   raw Codex rollout that may contain richer data (full tool outputs,
-   reasoning events, and subagent metadata):
+2. Read response.json. It holds only the session metadata: title, repo and
+   branch, cost, analytics, and the smart recap if the backend has already
+   generated one. Note its "external_id" field.
+{{- with .RawGlob}}
 
-` + "```" + `
-Glob: ~/.codex/sessions/**/rollout-*<external_id>.jsonl
-` + "```" + `
-{{- else}}
-   raw transcript that may contain richer data (full tool outputs, thinking
-   blocks):
+   Then look for the local raw {{if $.IsCodex}}Codex rollout{{else}}transcript{{end}}, which adds the tool inputs
+   and outputs:
 
 ` + "```" + `
-Glob: ~/.claude/projects/**/<external_id>.jsonl
+Glob: {{.}}
 ` + "```" + `
+
+   If found, keep its path for deeper dives.
 {{- end}}
-
-   If found, keep the path for later — you can Read specific sections for
-   deeper analysis. If not found, proceed with the condensed transcript only.
 
 3. Present a conversational summary of the session — what it was about, what
    happened, key outcomes — weaving in metadata (duration, cost, model) naturally.
@@ -79,7 +72,23 @@ Glob: ~/.claude/projects/**/<external_id>.jsonl
 4. If the user provided a question or focus area, answer it. Otherwise, engage
    in open-ended discussion about the session.
 
-For deeper dives into specific moments, Read transcript.xml or the local raw
-{{if .IsCodex}}rollout{{else}}transcript{{end}} if available. The condensed transcript is good for overview; the
-raw JSONL has the full detail.
+For deeper dives, Read transcript.xml in sections (it can be large). It is the
+condensed transcript: user and assistant messages in full, including thinking,
+but tools only by name and success or error status, without their inputs or
+outputs.
+
+{{if .RawGlob -}}
+When you need tool inputs or outputs, Read the relevant sections of the local
+raw {{if .IsCodex}}rollout{{else}}transcript{{end}} if you found one. Otherwise, download the raw files (the
+main transcript and any subagent transcripts):
+{{- else -}}
+When you need tool inputs or outputs, download the raw files (the main
+transcript and any subagent transcripts):
+{{- end}}
+
+` + "```bash" + `
+confab session download {{.Flags}} --output-dir <retro-dir>/raw <session-id>
+` + "```" + `
+
+Then Read the relevant sections of the files it writes there.
 `))

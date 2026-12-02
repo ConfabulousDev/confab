@@ -113,10 +113,17 @@ confab commands, so they target the backend bound to that config dir.`,
 		}
 		// A custom config dir is claude-code only; GetWithDir enforces that
 		// rule for every --config-dir command.
-		if _, err := provider.GetWithDir(providerName, skillsShowConfigDir); err != nil {
+		p, err := provider.GetWithDir(providerName, skillsShowConfigDir)
+		if err != nil {
 			return err
 		}
-		payload, err := config.BundledSkillPayload(providerName, skillsShowConfigDir, args[0])
+		// The payload's local raw-transcript glob is rooted at the provider's
+		// state dir: the --config-dir override, or the env-aware default.
+		stateDir, err := p.StateDir()
+		if err != nil {
+			return err
+		}
+		payload, err := config.BundledSkillPayload(providerName, skillsShowConfigDir, stateDir, args[0])
 		if err != nil {
 			return err
 		}
