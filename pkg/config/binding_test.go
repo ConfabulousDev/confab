@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -282,5 +283,58 @@ func TestSyncDisabledReadErrorIsReturned(t *testing.T) {
 	os.WriteFile(path, []byte(`{"sync_disabled":true}`), 0600)
 	if !SyncDisabledLenient() {
 		t.Error("a readable disabled flag must read as disabled")
+	}
+}
+
+// TestBoundDirs: BoundDirs lists the provider's bound config dirs (the
+// canonical binding keys) in sorted order, ignoring other providers.
+func TestBoundDirs(t *testing.T) {
+	withTempConfig(t, &UploadConfig{
+		BackendURL: "https://b0.example",
+		APIKey:     "cfb_default_key_123456",
+		Bindings: map[string]map[string]BindingCreds{
+			"claude-code": {
+				"/z/dir": {BackendURL: "https://b2.example", APIKey: "cfb_b2_key_1234567"},
+				"/a/dir": {BackendURL: "https://b1.example", APIKey: "cfb_b1_key_1234567"},
+			},
+			"codex": {"/c/dir": {BackendURL: "https://b3.example", APIKey: "cfb_b3_key_1234567"}},
+		},
+	})
+
+	got, err := BoundDirs("claude-code")
+	if err != nil {
+		t.Fatalf("BoundDirs: %v", err)
+	}
+	if want := []string{"/a/dir", "/z/dir"}; !slices.Equal(got, want) {
+		t.Errorf("BoundDirs(claude-code) = %v, want %v", got, want)
+	}
+}
+
+// TestBoundDirs_NoBindings: a config without bindings (or no config file at
+// all) has no bound dirs and no error.
+func TestBoundDirs_NoBindings(t *testing.T) {
+	withTempConfig(t, nil)
+	got, err := BoundDirs("claude-code")
+	if err != nil {
+		t.Fatalf("BoundDirs with no config file: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("BoundDirs with no config file = %v, want none", got)
+	}
+
+	withTempConfig(t, &UploadConfig{BackendURL: "https://b0.example", APIKey: "cfb_default_key_123456"})
+	if got, err := BoundDirs("claude-code"); err != nil || len(got) != 0 {
+		t.Errorf("BoundDirs with no bindings = %v, %v; want none, nil", got, err)
+	}
+}
+
+// TestBoundDirs_ConfigReadError: an unreadable config surfaces its error.
+func TestBoundDirs_ConfigReadError(t *testing.T) {
+	path := withTempConfig(t, nil)
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := BoundDirs("claude-code"); err == nil {
+		t.Errorf("BoundDirs on a malformed config = %v, nil; want an error", got)
 	}
 }

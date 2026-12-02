@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"strings"
 
 	"github.com/ConfabulousDev/confab/pkg/config"
@@ -167,19 +166,14 @@ func uninstallTargets() ([]uninstallTarget, []string, error) {
 	}
 
 	var notes []string
-	cfg, err := config.GetUploadConfig()
+	// Only Claude Code supports --config-dir bindings today (kata hpec).
+	name := provider.NameClaudeCode
+	dirs, err := config.BoundDirs(name)
 	if err != nil {
 		// Still clean the default dirs; the disable step reports the error.
 		notes = append(notes, fmt.Sprintf("(could not read ~/.confab/config.json to find --config-dir installs: %v)", err))
 		return targets, notes, nil
 	}
-	// Only Claude Code supports --config-dir bindings today (kata hpec).
-	name := provider.NameClaudeCode
-	dirs := make([]string, 0, len(cfg.Bindings[name]))
-	for dir := range cfg.Bindings[name] {
-		dirs = append(dirs, dir)
-	}
-	sort.Strings(dirs)
 	for _, dir := range dirs {
 		// Binding keys are already unique canonical dirs; skip only one
 		// that is the default dir handled above.

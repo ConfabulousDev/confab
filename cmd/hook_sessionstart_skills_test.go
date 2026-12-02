@@ -116,8 +116,8 @@ func assertNoSkill(t *testing.T, stateDir string) {
 // C1/skills, not the default dir.
 func TestClaudeSessionStart_RefreshesSkillInSessionConfigDir(t *testing.T) {
 	claudeDir, _ := setupSkillHookEnv(t)
-	// C1 sits under CONFAB_CLAUDE_DIR so the hook's transcript-path guard
-	// accepts it; it is still a distinct config dir from the default.
+	// C1 nests under the default dir yet is a distinct config dir; a bound dir
+	// outside it is covered in hook_bound_dir_test.go.
 	customDir := filepath.Join(claudeDir, "custom")
 	in := claudeSessionInput(t, customDir)
 	writeClaudeBinding(t, customDir)
