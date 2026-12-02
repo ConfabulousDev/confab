@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ConfabulousDev/confab/pkg/pathcanon"
 )
@@ -123,4 +125,15 @@ func HasBindings(provider string) (bool, error) {
 		return false, err
 	}
 	return len(cfg.Bindings[provider]) > 0, nil
+}
+
+// BoundDirs returns the provider's bound config dirs (the canonical binding
+// keys), sorted. It does not include the default dir, which is stored in the
+// top-level fields rather than as a binding.
+func BoundDirs(provider string) ([]string, error) {
+	cfg, err := GetUploadConfig()
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(cfg.Bindings[provider])), nil
 }

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -297,9 +298,10 @@ func (p ClaudeCode) ReadSessionHookInput(r io.Reader) (*types.ClaudeHookInput, e
 }
 
 // ValidateTranscriptPath checks that a Claude transcript path is safe:
-// - Must be absolute
-// - Must not contain ".." components
-// - Must resolve to a location under the Claude projects directory
+//   - Must be absolute
+//   - Must not contain ".." components
+//   - Must resolve to a location under the Claude projects directory, or under
+//     <C>/projects for a bound claude-code config dir C (kata hpec, 1bam)
 func (p ClaudeCode) ValidateTranscriptPath(path string) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("must be an absolute path")
@@ -322,10 +324,36 @@ func (p ClaudeCode) ValidateTranscriptPath(path string) error {
 		allowedRoots = append(allowedRoots, envDir)
 	}
 
-	if pathIsUnderAnyRoot(cleaned, allowedRoots) {
+	if pathIsUnderAnyRoot(cleaned, allowedRoots) || p.isUnderBoundConfigDir(cleaned) {
 		return nil
 	}
 	return fmt.Errorf("must be under Claude projects directory (%s)", projectsDir)
+}
+
+// isUnderBoundConfigDir reports whether cleaned (absolute, cleaned) is a
+// transcript at <C>/projects/<enc>/<file> for a bound claude-code config dir C.
+// C is derived and canonicalized by ConfigDirFromTranscript, exactly as the
+// runtime binding lookup does, so a symlinked C or a not-yet-created project
+// dir still matches the stored key. Containment is then checked on the path
+// rebuilt under canonical C, so a symlink escaping projects/ is rejected. A
+// config read error allows no bound dirs (fail closed).
+func (p ClaudeCode) isUnderBoundConfigDir(cleaned string) bool {
+	dir, err := p.ConfigDirFromTranscript(cleaned)
+	if err != nil {
+		return false
+	}
+	bound, err := config.BoundDirs(NameClaudeCode)
+	if err != nil {
+		logger.Debug("transcript_path check: cannot read bound config dirs: %v", err)
+		return false
+	}
+	if !slices.Contains(bound, dir) {
+		return false
+	}
+	projectsDir := filepath.Join(dir, "projects")
+	encodedCWD := filepath.Base(filepath.Dir(cleaned))
+	rebuilt := filepath.Join(projectsDir, encodedCWD, filepath.Base(cleaned))
+	return pathIsUnderAnyRoot(rebuilt, []string{projectsDir})
 }
 
 // FindParentPID walks up the process tree to find the Claude Code process.
