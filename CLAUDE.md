@@ -205,6 +205,7 @@ Before adding or changing a struct that decodes Claude Code / Codex payloads (ho
   ```bash
   ~/go/bin/staticcheck ./...      # Static analysis
   ~/go/bin/deadcode -test ./...   # Find unused code (including test files)
+  gofmt -l $(git ls-files '*.go') # Must print nothing (CI enforces it)
   ```
 - **Clean migrations**: When moving or refactoring code, complete the migration fully. Do not leave duplicate code with deprecation comments "for backwards compatibility." Update all callers (including tests) to use the new location immediately. Stale duplicates cause maintenance burden and inevitably diverge.
 - **Product name**: user-facing prose (help text, banners, hook messages shown to the agent, docs) calls the product "Confabulous Code". Keep `confab` for the binary, command names, paths, env vars and config keys, and keep the `Confab-Link:` commit trailer and the `📝 [Confab link](…)` PR body label unchanged (kata y7wh). The `# >>> confab codex hooks >>>` / `# <<< confab codex hooks <<<` marker comments are no longer written; their exact text is only recognised so old ones can be removed (kata cd4q). `cmd/branding_test.go` guards the cobra help text.

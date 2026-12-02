@@ -163,5 +163,5 @@ func TestOpencodeDiscoverDescendantsPlainRegistrarLogsAndNoOps(t *testing.T) {
 // extension). Used by TestOpencodeDiscoverDescendantsPlainRegistrarLogsAndNoOps.
 type bareRegistrar struct{}
 
-func (*bareRegistrar) IsTracked(string) bool                                       { return false }
+func (*bareRegistrar) IsTracked(string) bool                                           { return false }
 func (*bareRegistrar) RegisterCodexRollout(string, string, bool, CodexRolloutMetadata) {}

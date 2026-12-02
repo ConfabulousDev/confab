@@ -233,4 +233,3 @@ func TestOpencodeMaterializeWritesCompleteMessages(t *testing.T) {
 		t.Fatalf("file has %d lines, want 2", len(lines))
 	}
 }
-

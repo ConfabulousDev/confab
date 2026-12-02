@@ -158,4 +158,3 @@ func (d *Daemon) childCollectorDones() []chan struct{} {
 	}
 	return dones
 }
-
