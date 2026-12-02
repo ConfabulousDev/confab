@@ -569,7 +569,6 @@ func TestCodexHook_RespondsWithoutPanic_WhenNoSpawn(t *testing.T) {
 	}
 }
 
-
 // CF-549 buildOpencodeLaunchArgs tests --------------------------------------
 
 // TestBuildOpencodeLaunchArgsUsesInlineCWD asserts the fast path: when the

@@ -400,7 +400,6 @@ func TestOpenCodeDBPathFallsBackToHome(t *testing.T) {
 	}
 }
 
-
 // CF-538 ListDescendants tests --------------------------------------------
 
 // TestListDescendantsRecursive asserts ListDescendants walks the full

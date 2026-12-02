@@ -144,15 +144,15 @@ const opencodeListDescendantsTimeout = 10 * time.Second
 // silent.
 //
 // Per-tick semantics:
-//   1. Resolve the DB path (CONFAB_OPENCODE_DB env, then $XDG_DATA_HOME,
-//      then ~/.local/share). Provider is stateless: a fresh reader per
-//      call costs one stat + open.
-//   2. Recursive CTE walks session.parent_id descendants (capped at 1000
-//      rows as a cycle defense).
-//   3. For each descendant: derive the nested local materialized path
-//      ~/.confab/opencode/<root>/children/<child>/messages.jsonl, then
-//      call reg.RegisterOpencodeChild. The registrar handles capability
-//      gating, file registration, and collector spawn — all idempotent.
+//  1. Resolve the DB path (CONFAB_OPENCODE_DB env, then $XDG_DATA_HOME,
+//     then ~/.local/share). Provider is stateless: a fresh reader per
+//     call costs one stat + open.
+//  2. Recursive CTE walks session.parent_id descendants (capped at 1000
+//     rows as a cycle defense).
+//  3. For each descendant: derive the nested local materialized path
+//     ~/.confab/opencode/<root>/children/<child>/messages.jsonl, then
+//     call reg.RegisterOpencodeChild. The registrar handles capability
+//     gating, file registration, and collector spawn — all idempotent.
 //
 // DB unavailable → log Warn, return nil (consistent with Codex's behavior
 // when its state DB is missing). The daemon's sync cycle continues

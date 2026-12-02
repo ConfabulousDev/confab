@@ -161,7 +161,7 @@ type CursorHookInput struct {
 	TranscriptPath    string   `json:"transcript_path,omitempty"` // null at sessionStart; populated from sessionEnd onward
 
 	// sessionEnd-specific fields.
-	Reason       string `json:"reason,omitempty"`        // completed|aborted|error|window_close|user_close
+	Reason       string `json:"reason,omitempty"` // completed|aborted|error|window_close|user_close
 	FinalStatus  string `json:"final_status,omitempty"`
 	ErrorMessage string `json:"error_message,omitempty"` // present when reason=error
 	DurationMS   int64  `json:"duration_ms,omitempty"`

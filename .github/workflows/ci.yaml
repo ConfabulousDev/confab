@@ -18,6 +18,12 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # git ls-files keeps node_modules and untracked files out of the scan.
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$unformatted" ]; then echo "gofmt needed:"; echo "$unformatted"; exit 1; fi
+
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:

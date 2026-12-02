@@ -681,7 +681,6 @@ func TestMatchesClaudeProcess(t *testing.T) {
 	}
 }
 
-
 // CF-549 M1 + M2 — maybeSpawnDaemon tests ----------------------------------
 
 // recordingProvider wraps a real Provider and records calls to

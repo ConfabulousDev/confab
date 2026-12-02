@@ -392,7 +392,6 @@ func TestOpencodePluginTypeScript(t *testing.T) {
 	}
 }
 
-
 // CF-549 OnAlreadyRunning tests --------------------------------------------
 
 // TestOpencodeOnAlreadyRunningLogsWarn asserts the OpenCode provider logs
