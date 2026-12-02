@@ -109,7 +109,9 @@ Full lifecycle tests with mock HTTP backend. Key scenarios:
 - File truncation resilience
 - Large files and chunk size limits
 
-Override `shutdownTimeout` (package var) in tests for fast execution. Use `CONFAB_CLAUDE_DIR` / `CONFAB_CODEX_DIR` to isolate test directories per provider.
+Override `shutdownTimeout` and `parentCheckInterval` (package vars) in tests for fast execution. Use `CONFAB_CLAUDE_DIR` / `CONFAB_CODEX_DIR` to isolate test directories per provider.
+
+Don't sleep a fixed time and then assert what the daemon did: under CPU or fsync load the daemon's startup (state-file save, first request) can take far longer than a sync interval (kata c8bv). Wait on observed state instead, either with `waitFor(t, cond, msg)` in `integration_test.go`, which polls up to the generous `daemonWaitTimeout`, or with a channel the mock server closes. Give the daemon a cancel-only context, because a short `context.WithTimeout` can end `Run` before the work under test happens.
 
 ## Dependencies
 

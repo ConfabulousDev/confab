@@ -395,10 +395,30 @@ func TestDaemon_ReadInboxEvents_NoFile(t *testing.T) {
 
 // TestDaemonRecoversFromAuthErrorDuringInit verifies that when Init() fails with 401,
 // the daemon resets the engine and picks up new credentials on the next cycle.
+//
+// It waits on requests the mock server observes, not on wall-clock sleeps: a
+// fixed 100ms wait for the first request failed about a third of the time
+// under CPU + fsync load, because the daemon saves its state file before it
+// first contacts the backend (kata c8bv).
 func TestDaemonRecoversFromAuthErrorDuringInit(t *testing.T) {
+	const (
+		badAuth  = "Bearer cfb_bad_key_1234567890123456789012345678"
+		goodAuth = "Bearer cfb_good_key_123456789012345678901234567"
+	)
+
 	// Track which API key was used in requests
 	var requestedKeys []string
 	var keyMu stdsync.Mutex
+	keysUsed := func() []string {
+		keyMu.Lock()
+		defer keyMu.Unlock()
+		return append([]string(nil), requestedKeys...)
+	}
+
+	// Closed on the first request carrying each key.
+	badKeySeen := make(chan struct{})
+	goodKeySeen := make(chan struct{})
+	var badOnce, goodOnce stdsync.Once
 
 	// Mock server that rejects "bad-key" but accepts "good-key"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -408,10 +428,14 @@ func TestDaemonRecoversFromAuthErrorDuringInit(t *testing.T) {
 		keyMu.Unlock()
 
 		// Reject bad key with 401
-		if auth == "Bearer cfb_bad_key_1234567890123456789012345678" {
+		if auth == badAuth {
+			badOnce.Do(func() { close(badKeySeen) })
 			w.WriteHeader(http.StatusUnauthorized)
 			w.Write([]byte(`{"error": "Invalid API key"}`))
 			return
+		}
+		if auth == goodAuth {
+			goodOnce.Do(func() { close(goodKeySeen) })
 		}
 
 		// Accept good key
@@ -462,46 +486,32 @@ func TestDaemonRecoversFromAuthErrorDuringInit(t *testing.T) {
 		errCh <- d.Run(ctx)
 	}()
 
-	// Wait for daemon to try init with bad key (should fail with 401)
-	time.Sleep(100 * time.Millisecond)
-
-	// Verify bad key was tried
-	keyMu.Lock()
-	initialKeys := len(requestedKeys)
-	keyMu.Unlock()
-	if initialKeys == 0 {
-		t.Fatal("expected at least one request with bad key")
+	// Wait for the daemon to try init with the bad key (rejected with 401).
+	select {
+	case <-badKeySeen:
+	case <-time.After(daemonWaitTimeout):
+		t.Fatalf("expected a request with the bad key within %v. Keys used: %v", daemonWaitTimeout, keysUsed())
 	}
 
-	// Update config with GOOD key (simulates user running "confab login")
+	// Update config with GOOD key (simulates user running "confab login").
+	// Only now, so the daemon has really failed auth before the key changes.
 	goodConfig := fmt.Sprintf(`{"backend_url":"%s","api_key":"cfb_good_key_123456789012345678901234567"}`, server.URL)
-	os.WriteFile(configPath, []byte(goodConfig), 0600)
+	if err := os.WriteFile(configPath, []byte(goodConfig), 0600); err != nil {
+		t.Fatalf("failed to write good config: %v", err)
+	}
 
-	// Wait for daemon to retry with new key
-	time.Sleep(200 * time.Millisecond)
+	// Wait for the daemon to retry with the new key.
+	select {
+	case <-goodKeySeen:
+	case <-time.After(daemonWaitTimeout):
+		t.Errorf("daemon never picked up the new API key within %v. Keys used: %v", daemonWaitTimeout, keysUsed())
+	}
 
 	// Stop daemon
 	cancel()
 	<-errCh
 
-	// Verify good key was eventually used
-	keyMu.Lock()
-	allKeys := requestedKeys
-	keyMu.Unlock()
-
-	foundGoodKey := false
-	for _, key := range allKeys {
-		if key == "Bearer cfb_good_key_123456789012345678901234567" {
-			foundGoodKey = true
-			break
-		}
-	}
-
-	if !foundGoodKey {
-		t.Errorf("daemon never picked up the new API key. Keys used: %v", allKeys)
-	}
-
-	t.Logf("API keys used in order: %v", allKeys)
+	t.Logf("API keys used in order: %v", keysUsed())
 }
 
 // TestShutdownTimeout verifies that shutdown doesn't hang when the backend is
