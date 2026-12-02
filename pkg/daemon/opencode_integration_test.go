@@ -14,7 +14,10 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/sync"
 )
 
-func runOpenCodeDaemon(t *testing.T, externalID string, d time.Duration) {
+// startOpenCodeDaemon runs an OpenCode daemon for externalID and returns a
+// function that cancels it and waits for it to exit. Callers wait on what the
+// daemon did (waitFor) before stopping it, never a fixed sleep.
+func startOpenCodeDaemon(t *testing.T, externalID string) (stop func()) {
 	t.Helper()
 	dm := New(Config{
 		Provider:     provider.NameOpencode,
@@ -23,15 +26,32 @@ func runOpenCodeDaemon(t *testing.T, externalID string, d time.Duration) {
 		SyncInterval: 50 * time.Millisecond,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel) // also stops the daemon when a waitFor fails first
 	errCh := make(chan error, 1)
 	go func() { errCh <- dm.Run(ctx) }()
-	time.Sleep(d)
-	cancel()
-	select {
-	case <-errCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("daemon did not exit")
+	return func() {
+		t.Helper()
+		cancel()
+		waitExit(t, errCh, "daemon did not exit")
 	}
+}
+
+// uploadedLines counts the lines uploaded so far for one backend file_name.
+func uploadedLines(mock *mockBackend, fileName string) int {
+	n := 0
+	for _, c := range mock.getChunkRequests() {
+		if c.FileName == fileName {
+			n += len(c.Lines)
+		}
+	}
+	return n
+}
+
+// materializedLines counts the lines in a materialized JSONL file, or 0 if
+// it doesn't exist yet.
+func materializedLines(path string) int {
+	data, _ := os.ReadFile(path)
+	return strings.Count(string(data), "\n")
 }
 
 func TestDaemonOpenCodeMaterializesAndUploads(t *testing.T) {
@@ -55,7 +75,9 @@ func TestDaemonOpenCodeMaterializesAndUploads(t *testing.T) {
 	t.Setenv(provider.OpenCodeDBEnv, db.Path())
 
 	tmpDir, _ := setupTestEnv(t, backend.URL)
-	runOpenCodeDaemon(t, externalID, 600*time.Millisecond)
+	stop := startOpenCodeDaemon(t, externalID)
+	waitFor(t, func() bool { return uploadedLines(mock, "messages.jsonl") >= 2 }, "expected both messages uploaded")
+	stop()
 
 	// Materialized file exists with both complete messages.
 	matPath := filepath.Join(tmpDir, ".confab", "opencode", externalID, "messages.jsonl")
@@ -114,7 +136,12 @@ func TestDaemonOpenCodeNoEmptySession(t *testing.T) {
 	t.Setenv(provider.OpenCodeDBEnv, db.Path())
 
 	tmpDir, _ := setupTestEnv(t, backend.URL)
-	runOpenCodeDaemon(t, externalID, 400*time.Millisecond)
+	stop := startOpenCodeDaemon(t, externalID)
+	// Nothing the daemon does here is observable (it must stay silent), so
+	// this stays a sleep: an unlucky schedule can only weaken the absence
+	// checks below, never fail them.
+	time.Sleep(400 * time.Millisecond)
+	stop()
 
 	// No materialized file, so backendSyncEnabled stays false: no empty session.
 	matPath := filepath.Join(tmpDir, ".confab", "opencode", externalID, "messages.jsonl")
@@ -176,7 +203,10 @@ func TestDaemonOpenCodeChildSidechainSync(t *testing.T) {
 	t.Setenv(provider.OpenCodeDBEnv, dbPath)
 
 	tmpDir, _ := setupTestEnv(t, backend.URL)
-	runOpenCodeDaemon(t, rootID, 800*time.Millisecond)
+	stop := startOpenCodeDaemon(t, rootID)
+	waitFor(t, func() bool { return mock.chunksForFile("opencode/"+childID+"/messages.jsonl") > 0 },
+		"expected a chunk for the child sidechain")
+	stop()
 
 	// Root materialized file exists.
 	rootPath := filepath.Join(tmpDir, ".confab", "opencode", rootID, "messages.jsonl")
@@ -230,7 +260,13 @@ func TestDaemonOpenCodeChildSidechainCapabilityGated(t *testing.T) {
 	t.Setenv(provider.OpenCodeDBEnv, dbPath)
 
 	_, _ = setupTestEnv(t, backend.URL)
-	runOpenCodeDaemon(t, rootID, 600*time.Millisecond)
+	stop := startOpenCodeDaemon(t, rootID)
+	// Each sync cycle discovers descendants before it uploads, so the root's
+	// upload proves a discovery pass ran. The sleep adds a few more cycles;
+	// it can only weaken the absence check below, never fail it.
+	waitFor(t, func() bool { return mock.chunksForFile("messages.jsonl") > 0 }, "expected the root upload")
+	time.Sleep(100 * time.Millisecond)
+	stop()
 
 	wantChildName := "opencode/" + childID + "/messages.jsonl"
 	for _, c := range mock.getChunkRequests() {
@@ -269,19 +305,13 @@ func TestDaemonOpenCodeChildShutdownCancelsAllCollectors(t *testing.T) {
 	t.Setenv(provider.OpenCodeDBEnv, db.Path())
 
 	tmpDir, _ := setupTestEnv(t, backend.URL)
+	childAPath := filepath.Join(tmpDir, ".confab", "opencode", rootID, "children", childA, "messages.jsonl")
 
-	dm := New(Config{
-		Provider:     provider.NameOpencode,
-		ExternalID:   rootID,
-		CWD:          t.TempDir(),
-		SyncInterval: 50 * time.Millisecond,
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	errCh := make(chan error, 1)
-	go func() { errCh <- dm.Run(ctx) }()
+	stop := startOpenCodeDaemon(t, rootID)
 
 	// Let the daemon discover children + materialize first lines.
-	time.Sleep(300 * time.Millisecond)
+	waitFor(t, func() bool { return materializedLines(childAPath) >= 1 },
+		"expected child A's first message materialized")
 
 	// Add a late message to childA — must be caught by the final reconcile
 	// during shutdown, NOT silently dropped. The msg id MUST sort
@@ -294,16 +324,10 @@ func TestDaemonOpenCodeChildShutdownCancelsAllCollectors(t *testing.T) {
 	db.AddMessage(childA, lateMID, asst)
 	db.AddPart(lateMID, "prt_late", opencodetest.TextPart("late"))
 
-	// Trigger shutdown.
-	cancel()
-	select {
-	case <-errCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("daemon did not exit within 3s — child collectors may be hung")
-	}
+	// Trigger shutdown. A hang here means child collectors may be hung.
+	stop()
 
 	// childA's materialized file should contain BOTH lines.
-	childAPath := filepath.Join(tmpDir, ".confab", "opencode", rootID, "children", childA, "messages.jsonl")
 	data, err := os.ReadFile(childAPath)
 	if err != nil {
 		t.Fatalf("child A materialized file missing: %v", err)
@@ -352,7 +376,10 @@ func TestDaemonOpenCodeChildSidechainResume(t *testing.T) {
 		t.Fatalf("pre-seed write: %v", err)
 	}
 
-	runOpenCodeDaemon(t, rootID, 800*time.Millisecond)
+	stop := startOpenCodeDaemon(t, rootID)
+	waitFor(t, func() bool { return uploadedLines(mock, "opencode/"+childID+"/messages.jsonl") >= 1 },
+		"expected the child's new line uploaded on resume")
+	stop()
 
 	// Only the assistant message (msg_002_child_a) should have been uploaded —
 	// the user message at line 1 was already counted as synced by the backend.
@@ -388,18 +415,12 @@ func TestDaemonOpenCodeFinalReconcileCatchesLateMessages(t *testing.T) {
 	tmpDir, _ := setupTestEnv(t, backend.URL)
 
 	// Start the daemon with a short sync interval so the collector polls quickly.
-	dm := New(Config{
-		Provider:     provider.NameOpencode,
-		ExternalID:   externalID,
-		CWD:          t.TempDir(),
-		SyncInterval: 50 * time.Millisecond,
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	errCh := make(chan error, 1)
-	go func() { errCh <- dm.Run(ctx) }()
+	stop := startOpenCodeDaemon(t, externalID)
 
-	// Wait for the first collector poll to materialize msg_1.
-	time.Sleep(200 * time.Millisecond)
+	// Wait for the first collector poll to materialize msg_1. Init only
+	// happens once the materialized file exists, and the shutdown's final
+	// sync only runs after init, so wait for init.
+	waitFor(t, func() bool { return len(mock.getInitRequests()) > 0 }, "expected init after msg_1 materialized")
 
 	// Now add msg_2 to the DB — simulating a message arriving after the last poll.
 	asst := opencodetest.AssistantMessageFinished("stop")
@@ -409,12 +430,7 @@ func TestDaemonOpenCodeFinalReconcileCatchesLateMessages(t *testing.T) {
 	db.AddPart("msg_2", "prt_2", opencodetest.TextPart("yo"))
 
 	// Cancel — triggers shutdown with final reconcile.
-	cancel()
-	select {
-	case <-errCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("daemon did not exit")
-	}
+	stop()
 
 	// Materialized file should contain both messages.
 	matPath := filepath.Join(tmpDir, ".confab", "opencode", externalID, "messages.jsonl")

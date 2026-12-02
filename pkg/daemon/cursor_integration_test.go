@@ -84,20 +84,16 @@ func TestCursorDaemonSyncCycle(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
 
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, func() bool { return mock.chunksOfType("transcript") > 0 }, "expected a transcript chunk upload")
 	cancel()
 
-	select {
-	case <-errCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("daemon did not exit")
-	}
+	waitExit(t, errCh, "daemon did not exit")
 
 	// Init must carry provider=cursor and the cursor transcript path.
 	initReqs := mock.getInitRequests()
@@ -164,20 +160,16 @@ func TestCursorDaemonSendsSessionMetadata(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
 
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, func() bool { return mock.chunksOfType("transcript") > 0 }, "expected a transcript chunk upload")
 	cancel()
 
-	select {
-	case <-errCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("daemon did not exit")
-	}
+	waitExit(t, errCh, "daemon did not exit")
 
 	chunkReqs := mock.getChunkRequests()
 	var transcriptChunk *sync.ChunkRequest
@@ -240,20 +232,16 @@ func TestCursorDaemonSyncsSubagentSidechain(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
 
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, func() bool { return mock.chunksOfType("transcript") > 0 && mock.chunksOfType("agent") > 0 }, "expected transcript and agent chunk uploads")
 	cancel()
 
-	select {
-	case <-errCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("daemon did not exit")
-	}
+	waitExit(t, errCh, "daemon did not exit")
 
 	// Exactly one init: a single daemon for the whole tree (no per-subagent daemon).
 	if got := len(mock.getInitRequests()); got != 1 {
@@ -312,16 +300,13 @@ func TestCursorDaemonIncrementalAndFinalSync(t *testing.T) {
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
 
 	// Let the initial sync land.
-	time.Sleep(150 * time.Millisecond)
-	initialChunks := len(mock.getChunkRequests())
-	if initialChunks == 0 {
-		t.Fatal("expected an initial chunk upload")
-	}
+	waitFor(t, func() bool { return mock.chunksOfType("transcript") > 0 }, "expected an initial chunk upload")
 
 	// Append two more lines; the incremental sync must pick them up.
 	f, err := os.OpenFile(transcriptPath, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -335,17 +320,20 @@ func TestCursorDaemonIncrementalAndFinalSync(t *testing.T) {
 	}
 	f.Close()
 
-	time.Sleep(200 * time.Millisecond)
+	// A later sync cycle (not just the final sync) uploads the appended lines.
+	waitFor(t, func() bool {
+		for _, c := range mock.getChunkRequests() {
+			if c.FileType == "transcript" && c.FirstLine > 1 {
+				return true
+			}
+		}
+		return false
+	}, "expected at least one incremental chunk starting past line 1")
 
 	// Cancel to trigger final sync, then confirm clean exit.
 	cancel()
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("daemon Run returned error: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("daemon did not shut down")
+	if err := waitExit(t, errCh, "daemon did not shut down"); err != nil {
+		t.Fatalf("daemon Run returned error: %v", err)
 	}
 
 	// Across init + incremental + final sync, all three lines must arrive,

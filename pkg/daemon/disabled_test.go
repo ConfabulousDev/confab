@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,19 +26,14 @@ func writeDisabledConfig(t *testing.T, serverURL string, disabled bool) {
 	}
 }
 
-func runDaemonUntilExit(t *testing.T, d *Daemon, within time.Duration) {
+func runDaemonUntilExit(t *testing.T, d *Daemon) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("daemon returned error: %v", err)
-		}
-	case <-time.After(within):
-		t.Fatalf("daemon did not exit on its own within %v while sync is disabled", within)
+	if err := waitExit(t, errCh, "daemon did not exit on its own while sync is disabled"); err != nil {
+		t.Fatalf("daemon returned error: %v", err)
 	}
 }
 
@@ -56,7 +52,7 @@ func TestDaemonExitsWithoutUploadingWhenDisabledAtStartup(t *testing.T) {
 		CWD:            tmpDir,
 		SyncInterval:   20 * time.Millisecond,
 	})
-	runDaemonUntilExit(t, d, 3*time.Second)
+	runDaemonUntilExit(t, d)
 
 	if n := len(mock.getInitRequests()); n != 0 {
 		t.Errorf("disabled daemon must not contact the backend: got %d init requests", n)
@@ -92,13 +88,7 @@ func TestDaemonExitsWithoutUploadingWhenDisabledBetweenCycles(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
 
-	deadline := time.Now().Add(3 * time.Second)
-	for len(mock.getChunkRequests()) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("expected the first sync while enabled")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitFor(t, func() bool { return len(mock.getChunkRequests()) > 0 }, "expected the first sync while enabled")
 
 	writeDisabledConfig(t, server.URL, true)
 	// Lines written after the flag is set must never reach the backend:
@@ -107,13 +97,8 @@ func TestDaemonExitsWithoutUploadingWhenDisabledBetweenCycles(t *testing.T) {
 	f.WriteString(`{"type":"assistant","line":2}` + "\n")
 	f.Close()
 
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("daemon returned error: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("daemon did not exit on its own after sync was disabled")
+	if err := waitExit(t, errCh, "daemon did not exit on its own after sync was disabled"); err != nil {
+		t.Fatalf("daemon returned error: %v", err)
 	}
 
 	for _, c := range mock.getChunkRequests() {
@@ -155,7 +140,7 @@ func TestDaemonSavesStateBeforeFirstFlagCheck(t *testing.T) {
 		CWD:            tmpDir,
 		SyncInterval:   20 * time.Millisecond,
 	})
-	runDaemonUntilExit(t, d, 3*time.Second)
+	runDaemonUntilExit(t, d)
 
 	if checks.Load() == 0 {
 		t.Fatal("daemon never checked the sync_disabled flag")
@@ -197,10 +182,13 @@ func TestStopAllDaemonsTermKillAndStale(t *testing.T) {
 
 	// Exits on SIGTERM (default disposition).
 	startFakeDaemon(t, provider.NameClaudeCode, "polite", "exec sleep 60")
-	// Ignores SIGTERM; must be SIGKILLed after the timeout.
-	startFakeDaemon(t, provider.NameCodex, "stubborn", `trap "" TERM; exec sleep 60`)
-	// Give the stubborn child time to install its trap before we signal it.
-	time.Sleep(200 * time.Millisecond)
+	// Ignores SIGTERM; must be SIGKILLed after the timeout. It touches a
+	// file once its trap is installed (the ignore survives exec), and we
+	// wait for that file before signalling it.
+	trapped := filepath.Join(tmp, "stubborn-trapped")
+	startFakeDaemon(t, provider.NameCodex, "stubborn", `trap "" TERM; touch '`+trapped+`'; exec sleep 60`)
+	waitFor(t, func() bool { _, err := os.Stat(trapped); return err == nil },
+		"stubborn child never installed its TERM trap")
 
 	// Stale: a state whose process is gone.
 	stale := NewStateForProvider(provider.NameCursor, "stale", "/tmp/x.jsonl", "/tmp", 0)

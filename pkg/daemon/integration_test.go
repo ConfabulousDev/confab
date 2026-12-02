@@ -56,6 +56,39 @@ func (m *mockBackend) getChunkRequests() []sync.ChunkRequest {
 	return append([]sync.ChunkRequest(nil), m.chunkRequests...)
 }
 
+// chunksOfType counts the chunk requests received so far with this file_type.
+func (m *mockBackend) chunksOfType(fileType string) int {
+	n := 0
+	for _, req := range m.getChunkRequests() {
+		if req.FileType == fileType {
+			n++
+		}
+	}
+	return n
+}
+
+// chunksForFile counts the chunk requests received so far for this file_name.
+func (m *mockBackend) chunksForFile(fileName string) int {
+	n := 0
+	for _, req := range m.getChunkRequests() {
+		if req.FileName == fileName {
+			n++
+		}
+	}
+	return n
+}
+
+// rolloutsUploaded reports whether every given Codex rollout has had at least
+// one chunk uploaded.
+func (m *mockBackend) rolloutsUploaded(entries ...codexShimEntry) bool {
+	for _, e := range entries {
+		if m.chunksForFile(filepath.Base(e.rolloutPath)) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func newMockBackend(t *testing.T) *mockBackend {
 	return &mockBackend{
 		t: t,
@@ -200,6 +233,20 @@ func waitForWithin(t *testing.T, timeout time.Duration, cond func() bool, msg st
 	}
 }
 
+// waitExit waits up to daemonWaitTimeout for Run to return on errCh and
+// returns its error, failing the test with msg if it doesn't. Like waitFor,
+// the bound is only reached when the daemon really fails to exit.
+func waitExit(t *testing.T, errCh <-chan error, msg string) error {
+	t.Helper()
+	select {
+	case err := <-errCh:
+		return err
+	case <-time.After(daemonWaitTimeout):
+		t.Fatal(msg)
+		return nil
+	}
+}
+
 // TestDaemonSyncCycle tests a full init + sync cycle with mock server
 func TestDaemonSyncCycle(t *testing.T) {
 	mock := newMockBackend(t)
@@ -223,7 +270,7 @@ func TestDaemonSyncCycle(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond, // Fast for testing
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	// Run daemon in goroutine
@@ -233,15 +280,10 @@ func TestDaemonSyncCycle(t *testing.T) {
 	}()
 
 	// Wait for at least one sync cycle
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, func() bool { return len(mock.getChunkRequests()) > 0 }, "Expected chunk upload")
 	cancel()
 
-	// Wait for daemon to exit
-	select {
-	case <-errCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Daemon did not exit")
-	}
+	waitExit(t, errCh, "Daemon did not exit")
 
 	// Verify init was called
 	initReqs := mock.getInitRequests()
@@ -368,7 +410,7 @@ func TestDaemonAgentDiscovery(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -376,8 +418,9 @@ func TestDaemonAgentDiscovery(t *testing.T) {
 		errCh <- d.Run(ctx)
 	}()
 
-	// Wait for sync
-	time.Sleep(300 * time.Millisecond)
+	// Wait for both the transcript and the agent file to upload
+	waitFor(t, func() bool { return mock.chunksOfType("transcript") > 0 && mock.chunksOfType("agent") > 0 },
+		"Expected transcript and agent chunk uploads")
 	cancel()
 
 	<-errCh
@@ -441,7 +484,7 @@ func TestDaemonIncrementalSync(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -449,7 +492,7 @@ func TestDaemonIncrementalSync(t *testing.T) {
 		errCh <- d.Run(ctx)
 	}()
 
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, func() bool { return len(mock.getChunkRequests()) > 0 }, "Expected chunk upload")
 	cancel()
 
 	<-errCh
@@ -544,9 +587,7 @@ func TestDaemonTranscriptAppearsLate(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	// The context must outlive the poll deadline below, or Run is torn down
-	// before the daemon has had its chance to sync.
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -554,7 +595,9 @@ func TestDaemonTranscriptAppearsLate(t *testing.T) {
 		errCh <- d.Run(ctx)
 	}()
 
-	// Wait a bit, then create transcript
+	// Give the daemon a moment to reach its transcript wait. Nothing is
+	// observable while it waits, so this stays a sleep: an unlucky schedule
+	// can only weaken the absence check below, never fail it.
 	time.Sleep(100 * time.Millisecond)
 
 	// Transcript should not exist yet, no init should have happened
@@ -567,18 +610,9 @@ func TestDaemonTranscriptAppearsLate(t *testing.T) {
 	os.WriteFile(transcriptPath, []byte(`{"type":"system","message":"late"}`+"\n"), 0644)
 
 	// The daemon polls for the transcript every initialWaitPollInterval (2s),
-	// then inits and syncs. Poll for the outcome instead of sleeping a fixed
-	// amount, so a loaded machine can't eat the margin.
-	deadline := time.Now().Add(10 * time.Second)
-	for len(mock.getInitRequests()) == 0 || len(mock.getChunkRequests()) == 0 {
-		if time.Now().After(deadline) {
-			cancel()
-			<-errCh
-			t.Fatalf("timed out waiting for sync after transcript appeared: inits=%d chunks=%d",
-				len(mock.getInitRequests()), len(mock.getChunkRequests()))
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	// then inits and syncs.
+	waitFor(t, func() bool { return len(mock.getInitRequests()) > 0 && len(mock.getChunkRequests()) > 0 },
+		"timed out waiting for sync after transcript appeared")
 
 	cancel()
 	<-errCh
@@ -617,21 +651,11 @@ func TestDaemonAgentFileNotExistYet(t *testing.T) {
 		errCh <- d.Run(ctx)
 	}()
 
-	uploads := func(fileType string) int {
-		n := 0
-		for _, req := range mock.getChunkRequests() {
-			if req.FileType == fileType {
-				n++
-			}
-		}
-		return n
-	}
-
 	// Wait for the first sync cycle to upload the transcript
-	waitFor(t, func() bool { return uploads("transcript") > 0 }, "Expected transcript upload")
+	waitFor(t, func() bool { return mock.chunksOfType("transcript") > 0 }, "Expected transcript upload")
 
 	// No agent upload yet (file doesn't exist)
-	if uploads("agent") > 0 {
+	if mock.chunksOfType("agent") > 0 {
 		t.Error("Should not upload agent that doesn't exist yet")
 	}
 
@@ -640,7 +664,7 @@ func TestDaemonAgentFileNotExistYet(t *testing.T) {
 	os.WriteFile(agentPath, []byte(`{"type":"agent","message":"now exists"}`+"\n"), 0644)
 
 	// A later sync cycle (not just the shutdown's final sync) picks it up
-	waitFor(t, func() bool { return uploads("agent") > 0 }, "Expected agent upload after file appeared")
+	waitFor(t, func() bool { return mock.chunksOfType("agent") > 0 }, "Expected agent upload after file appeared")
 
 	cancel()
 	<-errCh
@@ -672,7 +696,7 @@ func TestDaemonBackendHasMoreLines(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -680,15 +704,12 @@ func TestDaemonBackendHasMoreLines(t *testing.T) {
 		errCh <- d.Run(ctx)
 	}()
 
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, func() bool { return len(mock.getChunkRequests()) > 0 }, "Expected chunk request")
 	cancel()
 
 	<-errCh
 
 	chunkReqs := mock.getChunkRequests()
-	if len(chunkReqs) == 0 {
-		t.Fatal("Expected chunk request")
-	}
 
 	// Should start from line 6 (after backend's line 5)
 	chunkReq := chunkReqs[0]
@@ -718,7 +739,7 @@ func TestDaemonEmptyTranscript(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -726,15 +747,13 @@ func TestDaemonEmptyTranscript(t *testing.T) {
 		errCh <- d.Run(ctx)
 	}()
 
-	time.Sleep(200 * time.Millisecond)
+	// Init should happen. After it, the shutdown's final sync also runs, so
+	// the absence check below covers at least one sync of the empty file.
+	waitFor(t, func() bool { return len(mock.getInitRequests()) > 0 },
+		"Expected init request even for empty transcript")
 	cancel()
 
 	<-errCh
-
-	// Init should happen
-	if len(mock.getInitRequests()) == 0 {
-		t.Error("Expected init request even for empty transcript")
-	}
 
 	// No chunks should be uploaded (nothing to sync)
 	chunkReqs := mock.getChunkRequests()
@@ -769,7 +788,7 @@ func TestDaemonShutdownFinalSync(t *testing.T) {
 	}()
 
 	// Wait for initial sync (happens immediately on start)
-	time.Sleep(100 * time.Millisecond)
+	waitFor(t, func() bool { return len(mock.getChunkRequests()) > 0 }, "Expected initial chunk upload")
 
 	initialChunks := len(mock.getChunkRequests())
 
@@ -777,9 +796,6 @@ func TestDaemonShutdownFinalSync(t *testing.T) {
 	f, _ := os.OpenFile(transcriptPath, os.O_APPEND|os.O_WRONLY, 0644)
 	f.WriteString(`{"type":"user","line":2}` + "\n")
 	f.Close()
-
-	// Give a moment for file to be written
-	time.Sleep(50 * time.Millisecond)
 
 	// Cancel - should trigger final sync
 	cancel()
@@ -827,7 +843,7 @@ func TestDaemonMultipleAgentFiles(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -835,7 +851,12 @@ func TestDaemonMultipleAgentFiles(t *testing.T) {
 		errCh <- d.Run(ctx)
 	}()
 
-	time.Sleep(300 * time.Millisecond)
+	waitFor(t, func() bool {
+		return mock.chunksOfType("transcript") > 0 &&
+			mock.chunksForFile("agent-aaaaaaaa.jsonl") > 0 &&
+			mock.chunksForFile("agent-bbbbbbbb.jsonl") > 0 &&
+			mock.chunksForFile("agent-cccccccc.jsonl") > 0
+	}, "Expected transcript and all 3 agent files uploaded")
 	cancel()
 
 	<-errCh
@@ -883,7 +904,7 @@ func TestDaemonAgentAppearsMidSession(t *testing.T) {
 		SyncInterval:   100 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -892,16 +913,10 @@ func TestDaemonAgentAppearsMidSession(t *testing.T) {
 	}()
 
 	// Wait for initial sync
-	time.Sleep(150 * time.Millisecond)
+	waitFor(t, func() bool { return mock.chunksOfType("transcript") > 0 }, "Expected initial transcript upload")
 
 	// Verify no agent uploads yet
-	agentUploadsBefore := 0
-	for _, req := range mock.getChunkRequests() {
-		if req.FileType == "agent" {
-			agentUploadsBefore++
-		}
-	}
-	if agentUploadsBefore > 0 {
+	if mock.chunksOfType("agent") > 0 {
 		t.Error("Should have no agent uploads before agent is referenced")
 	}
 
@@ -915,21 +930,17 @@ func TestDaemonAgentAppearsMidSession(t *testing.T) {
 	agentPath := filepath.Join(subagentsDir, "agent-12345678.jsonl")
 	os.WriteFile(agentPath, []byte(`{"type":"agent","message":"mid-session agent"}`+"\n"), 0644)
 
-	// Wait for sync to pick up the new agent
-	time.Sleep(250 * time.Millisecond)
+	// A later sync cycle (not just the shutdown's final sync) picks up the new agent
+	waitFor(t, func() bool { return mock.chunksForFile("agent-12345678.jsonl") > 0 },
+		"Expected agent upload after agent appeared mid-session")
 	cancel()
 
 	<-errCh
 
-	// Now should have agent upload
-	agentUploadsAfter := 0
 	for _, req := range mock.getChunkRequests() {
-		if req.FileType == "agent" && req.FileName == "agent-12345678.jsonl" {
-			agentUploadsAfter++
+		if req.FileName == "agent-12345678.jsonl" && req.FileType != "agent" {
+			t.Errorf("agent-12345678.jsonl file_type = %q, want agent", req.FileType)
 		}
-	}
-	if agentUploadsAfter == 0 {
-		t.Error("Expected agent upload after agent appeared mid-session")
 	}
 }
 
@@ -954,7 +965,7 @@ func TestDaemonConcurrentStartup(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx1, cancel1 := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx1, cancel1 := context.WithCancel(context.Background())
 	defer cancel1()
 
 	errCh1 := make(chan error, 1)
@@ -962,8 +973,8 @@ func TestDaemonConcurrentStartup(t *testing.T) {
 		errCh1 <- d1.Run(ctx1)
 	}()
 
-	// Give first daemon time to start and save state
-	time.Sleep(100 * time.Millisecond)
+	// Wait for the first daemon to sync (it saves its state before that)
+	waitFor(t, func() bool { return len(mock.getChunkRequests()) > 0 }, "Expected first daemon to sync")
 
 	// Start second daemon with same external ID
 	d2 := New(Config{
@@ -973,7 +984,7 @@ func TestDaemonConcurrentStartup(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 1*time.Second)
+	ctx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
 
 	errCh2 := make(chan error, 1)
@@ -981,7 +992,8 @@ func TestDaemonConcurrentStartup(t *testing.T) {
 		errCh2 <- d2.Run(ctx2)
 	}()
 
-	// Wait for both to run for a bit
+	// Let both run side by side for a bit. The first daemon already synced,
+	// so this only widens the overlap; it cannot make the checks below fail.
 	time.Sleep(300 * time.Millisecond)
 
 	// Cancel both
@@ -1037,7 +1049,7 @@ func TestDaemonFileTruncation(t *testing.T) {
 		SyncInterval:   100 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -1046,13 +1058,7 @@ func TestDaemonFileTruncation(t *testing.T) {
 	}()
 
 	// Wait for initial sync
-	time.Sleep(200 * time.Millisecond)
-
-	// Verify initial content was synced
-	initialChunks := len(mock.getChunkRequests())
-	if initialChunks == 0 {
-		t.Fatal("Expected initial chunk upload")
-	}
+	waitFor(t, func() bool { return len(mock.getChunkRequests()) > 0 }, "Expected initial chunk upload")
 
 	// Now truncate the file to just 2 lines (simulating corruption or reset)
 	truncatedContent := `{"type":"system","line":1}
@@ -1060,7 +1066,9 @@ func TestDaemonFileTruncation(t *testing.T) {
 `
 	os.WriteFile(transcriptPath, []byte(truncatedContent), 0644)
 
-	// Wait for next sync cycle
+	// Give the daemon sync cycles over the truncated file. Nothing marks a
+	// cycle that uploads nothing, so these stay sleeps: an unlucky schedule
+	// can only weaken the "still running" check, never fail it.
 	time.Sleep(200 * time.Millisecond)
 
 	// Daemon should still be running (not crashed)
@@ -1261,7 +1269,7 @@ func TestDaemonLargeFile(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	startTime := time.Now()
@@ -1272,25 +1280,14 @@ func TestDaemonLargeFile(t *testing.T) {
 	}()
 
 	// Wait for sync - large file might take a while
-	// Poll until we've received all lines or timeout
-	deadline := time.Now().Add(25 * time.Second)
-	for time.Now().Before(deadline) {
-		if atomic.LoadInt32(&totalLinesReceived) >= int32(numLines) {
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
+	waitForWithin(t, 25*time.Second, func() bool { return atomic.LoadInt32(&totalLinesReceived) >= int32(numLines) },
+		fmt.Sprintf("Expected %d lines uploaded", numLines))
 
 	cancel()
 	<-errCh
 
 	elapsed := time.Since(startTime)
-
-	// Verify all lines were uploaded
 	received := atomic.LoadInt32(&totalLinesReceived)
-	if received < int32(numLines) {
-		t.Errorf("Expected %d lines uploaded, got %d", numLines, received)
-	}
 
 	bytesReceived := atomic.LoadInt64(&totalBytesReceived)
 	bytesReceivedKB := float64(bytesReceived) / 1024
@@ -1378,7 +1375,7 @@ func TestDaemonChunkSizeLimit(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -1387,13 +1384,8 @@ func TestDaemonChunkSizeLimit(t *testing.T) {
 	}()
 
 	// Wait for sync to complete
-	deadline := time.Now().Add(55 * time.Second)
-	for time.Now().Before(deadline) {
-		if atomic.LoadInt32(&totalLinesReceived) >= int32(numLines) {
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
+	waitForWithin(t, 55*time.Second, func() bool { return atomic.LoadInt32(&totalLinesReceived) >= int32(numLines) },
+		fmt.Sprintf("Expected %d lines", numLines))
 
 	cancel()
 	<-errCh
@@ -1491,8 +1483,8 @@ func TestDaemonLineTooLarge(t *testing.T) {
 		SyncInterval:   100 * time.Millisecond,
 	})
 
-	// Run for a short time - should sync line 1, then fail on line 2
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// Should sync line 1, then fail on line 2
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -1500,8 +1492,11 @@ func TestDaemonLineTooLarge(t *testing.T) {
 		errCh <- d.Run(ctx)
 	}()
 
-	// Wait for daemon to attempt syncing
-	time.Sleep(1500 * time.Millisecond)
+	// Wait for line 1, then give the daemon a few cycles to retry line 2.
+	// The sleep can only weaken the "nothing more uploaded" checks below,
+	// never fail them.
+	waitFor(t, func() bool { return atomic.LoadInt32(&linesReceived) >= 1 }, "Expected line 1 to sync")
+	time.Sleep(300 * time.Millisecond)
 
 	cancel()
 	<-errCh
@@ -1594,7 +1589,7 @@ func TestDaemonBadRequestRecovery(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -1603,8 +1598,11 @@ func TestDaemonBadRequestRecovery(t *testing.T) {
 	}()
 
 	// Wait for daemon to experience 400 errors and then recover
-	// Need enough time for multiple sync cycles (50ms each + processing)
-	time.Sleep(400 * time.Millisecond)
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(chunkRequests) > 0
+	}, "Expected at least one successful chunk upload after 400 errors")
 
 	// Daemon should still be running despite 400 errors
 	select {
@@ -1614,8 +1612,6 @@ func TestDaemonBadRequestRecovery(t *testing.T) {
 		// Good - daemon still running
 	}
 
-	// Wait more time for recovery and successful upload
-	time.Sleep(400 * time.Millisecond)
 	cancel()
 	<-errCh
 
@@ -1687,9 +1683,6 @@ func TestDaemonSIGTERMFinalSync(t *testing.T) {
 	f.WriteString(`{"type":"assistant","line":3}` + "\n")
 	f.Close()
 
-	// Give time for file write to complete
-	time.Sleep(50 * time.Millisecond)
-
 	// Send SIGTERM to trigger shutdown with final sync
 	proc, err := os.FindProcess(os.Getpid())
 	if err != nil {
@@ -1700,13 +1693,7 @@ func TestDaemonSIGTERMFinalSync(t *testing.T) {
 	// (We can't send real SIGTERM to the test process without affecting all tests)
 	d.Stop()
 
-	// Wait for daemon to exit
-	select {
-	case <-errCh:
-		// Daemon exited
-	case <-time.After(5 * time.Second):
-		t.Fatal("Daemon did not exit after Stop()")
-	}
+	waitExit(t, errCh, "Daemon did not exit after Stop()")
 
 	_ = proc // Silence unused warning
 
@@ -1804,13 +1791,8 @@ func TestDaemonParentProcessExit(t *testing.T) {
 			sleepCmd.Wait() // Reap the zombie
 
 			// Daemon should detect parent exit and shut down
-			select {
-			case <-errCh:
-				elapsed := time.Since(startTime)
-				t.Logf("Parent exit test (%s): daemon shut down in %.1fs after parent killed", tc.name, elapsed.Seconds())
-			case <-time.After(daemonWaitTimeout):
-				t.Fatal("Daemon did not exit after parent process was killed")
-			}
+			waitExit(t, errCh, "Daemon did not exit after parent process was killed")
+			t.Logf("Parent exit test (%s): daemon shut down in %.1fs after parent killed", tc.name, time.Since(startTime).Seconds())
 
 			// Verify final sync occurred (shutdown should trigger it)
 			if len(mock.getChunkRequests()) == 0 {
@@ -1889,6 +1871,12 @@ func TestDaemonBackendRollback(t *testing.T) {
 `
 	os.WriteFile(transcriptPath, []byte(transcriptContent), 0644)
 
+	chunkCount := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(chunkRequests)
+	}
+
 	// First daemon run: syncs all 6 lines
 	d1 := New(Config{
 		ExternalID:     "rollback-test",
@@ -1897,14 +1885,15 @@ func TestDaemonBackendRollback(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx1, cancel1 := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
 	errCh1 := make(chan error, 1)
 	go func() {
 		errCh1 <- d1.Run(ctx1)
 	}()
 
 	// Wait for initial sync
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, func() bool { return chunkCount() > 0 }, "Expected chunk upload on first sync")
 	cancel1()
 	<-errCh1
 
@@ -1940,14 +1929,15 @@ func TestDaemonBackendRollback(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
 	errCh2 := make(chan error, 1)
 	go func() {
 		errCh2 <- d2.Run(ctx2)
 	}()
 
 	// Wait for second sync
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, func() bool { return chunkCount() > firstSyncChunks }, "Expected chunk upload on second sync after rollback")
 	cancel2()
 	<-errCh2
 
@@ -2034,7 +2024,8 @@ func TestDaemonSessionDeleted(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Cancel-only, so the daemon can only exit on its own.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	startTime := time.Now()
@@ -2045,15 +2036,8 @@ func TestDaemonSessionDeleted(t *testing.T) {
 	}()
 
 	// Daemon should exit on its own after 3 consecutive 404s
-	select {
-	case <-errCh:
-		elapsed := time.Since(startTime)
-		t.Logf("Session deleted test: daemon shut down in %.2fs", elapsed.Seconds())
-	case <-time.After(4 * time.Second):
-		cancel()
-		<-errCh
-		t.Fatal("Daemon did not exit after 3 consecutive 404 errors")
-	}
+	waitExit(t, errCh, "Daemon did not exit after 3 consecutive 404 errors")
+	t.Logf("Session deleted test: daemon shut down in %.2fs", time.Since(startTime).Seconds())
 
 	// Verify we got at least 3 chunk requests (the 404 threshold).
 	// May be 4 if final sync also attempted a request before shutdown completed.
@@ -2123,7 +2107,7 @@ func TestDaemonSessionDeletedRecovery(t *testing.T) {
 		SyncInterval:   50 * time.Millisecond,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
@@ -2131,8 +2115,12 @@ func TestDaemonSessionDeletedRecovery(t *testing.T) {
 		errCh <- d.Run(ctx)
 	}()
 
-	// Wait for sync cycles - daemon should experience 404s then recover
-	time.Sleep(500 * time.Millisecond)
+	// Wait for the daemon to get past the 404s to a successful upload, then
+	// give it a few more cycles. The sleep can only weaken the "still
+	// running" check below, never fail it.
+	waitFor(t, func() bool { return atomic.LoadInt32(&chunkCount) >= 3 },
+		"Expected at least 3 chunk requests (2 failures + 1 success)")
+	time.Sleep(200 * time.Millisecond)
 
 	// Daemon should still be running (recovered from 404s before hitting threshold)
 	select {
@@ -2203,11 +2191,11 @@ func TestDaemonIntegration_CodexRoot_NoChildren_FullLifecycle(t *testing.T) {
 		SyncIntervalJitter: 0,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
-	time.Sleep(300 * time.Millisecond)
+	waitFor(t, func() bool { return len(mock.getChunkRequests()) > 0 }, "no chunk uploaded")
 	cancel()
 	<-errCh
 
@@ -2259,11 +2247,12 @@ func TestDaemonIntegration_CodexRoot_TwoChildren_FullLifecycle(t *testing.T) {
 		SyncIntervalJitter: 0,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
-	time.Sleep(400 * time.Millisecond)
+	waitFor(t, func() bool { return mock.rolloutsUploaded(root, childA, childB) },
+		"root and both children never all uploaded")
 	cancel()
 	<-errCh
 
@@ -2322,11 +2311,12 @@ func TestDaemonIntegration_CodexDeepTree_3Levels_FullLifecycle(t *testing.T) {
 		SyncIntervalJitter: 0,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
-	time.Sleep(400 * time.Millisecond)
+	waitFor(t, func() bool { return mock.rolloutsUploaded(root, mid, leaf) },
+		"root, mid and leaf never all uploaded")
 	cancel()
 	<-errCh
 
@@ -2431,12 +2421,13 @@ func TestDaemonIntegration_CodexBackendDown_DaemonRetries_AllChildrenSyncedOnRec
 		SyncIntervalJitter: 0,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
 
-	time.Sleep(1 * time.Second) // enough for retries to succeed.
+	waitFor(t, func() bool { return mock.rolloutsUploaded(root, child) },
+		"root and child never both uploaded after recovery")
 	cancel()
 	<-errCh
 
@@ -2477,17 +2468,14 @@ func TestDaemonIntegration_Codex_ShutdownPath_FinalSyncIncludesChildren(t *testi
 		SyncIntervalJitter: 0,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
 
 	// Wait for the first (immediate) cycle to happen with no children.
-	time.Sleep(300 * time.Millisecond)
-	preShutdown := mock.getChunkRequests()
-	if len(preShutdown) < 1 {
-		t.Fatalf("expected at least the root to upload on first cycle, got %d", len(preShutdown))
-	}
+	waitFor(t, func() bool { return len(mock.getChunkRequests()) > 0 },
+		"expected at least the root to upload on first cycle")
 
 	// Add a child AFTER the last regular cycle, then signal shutdown.
 	late := shim.addChild(root.threadUUID, "dddddddd-dddd-dddd-dddd-dddddddddddd",
@@ -2534,20 +2522,14 @@ func TestDaemon_ExitsAfter3Consecutive404s(t *testing.T) {
 		SyncIntervalJitter: 0,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Cancel-only, so the daemon can only exit on its own.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
 
-	select {
-	case <-errCh:
-		// Daemon exited on its own — good.
-	case <-time.After(3 * time.Second):
-		cancel()
-		<-errCh
-		t.Fatal("daemon did not exit within 3s after backend returned 404 on chunk uploads; the consecutiveNotFound shutdown is broken")
-	}
+	waitExit(t, errCh, "daemon did not exit after backend returned 404 on chunk uploads; the consecutiveNotFound shutdown is broken")
 
 	// At least 3 chunk attempts should have happened before exit.
 	got := len(mock.getChunkRequests())
@@ -2564,8 +2546,8 @@ func TestDaemon_ExitsAfter3Consecutive404s(t *testing.T) {
 // editor exits.
 //
 // Spawns a real `sleep` subprocess, points the daemon at its PID,
-// kills the subprocess, and asserts the daemon exits on its next
-// sync cycle (well before the context deadline).
+// kills the subprocess, and asserts the daemon exits on its own (its
+// context is never cancelled before then).
 func TestDaemonShutsDownWhenParentPIDDies(t *testing.T) {
 	mock := newMockBackend(t)
 	server := httptest.NewServer(mock)
@@ -2602,14 +2584,15 @@ func TestDaemonShutsDownWhenParentPIDDies(t *testing.T) {
 		SyncIntervalJitter: 0,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Cancel-only, so a context deadline can't pass for a parent-death exit.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
 
 	// Let the daemon complete its first sync, then kill the parent.
-	time.Sleep(300 * time.Millisecond)
+	waitFor(t, func() bool { return len(mock.getChunkRequests()) > 0 }, "Expected first sync before parent kill")
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatalf("kill parent: %v", err)
 	}
@@ -2619,16 +2602,8 @@ func TestDaemonShutsDownWhenParentPIDDies(t *testing.T) {
 		t.Logf("wait parent (expected error after Kill): %v", err)
 	}
 
-	// The daemon must exit within a few sync intervals after the
-	// parent dies — not when the context deadline fires.
-	select {
-	case <-errCh:
-		// Good — daemon returned.
-	case <-time.After(2 * time.Second):
-		cancel()
-		<-errCh
-		t.Fatal("daemon did not exit within 2s after parent PID died; parent-PID monitoring is broken")
-	}
+	// The daemon must exit on its own after the parent dies.
+	waitExit(t, errCh, "daemon did not exit after parent PID died; parent-PID monitoring is broken")
 }
 
 // TestDaemonSurvivesPastFirstSyncInterval guards against the bug where
@@ -2643,8 +2618,9 @@ func TestDaemonSurvivesPastFirstSyncInterval(t *testing.T) {
 	tmpDir, transcriptPath := setupTestEnv(t, server.URL)
 	os.WriteFile(transcriptPath, []byte(`{"type":"system"}`+"\n"), 0644)
 
-	// Spawn a real child process to serve as the parent PID.
-	cmd := exec.Command("sleep", "10")
+	// Spawn a real child process to serve as the parent PID. It must outlive
+	// the test even on a loaded runner, or the daemon exits legitimately.
+	cmd := exec.Command("sleep", "60")
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("failed to spawn child process: %v", err)
 	}
@@ -2663,22 +2639,23 @@ func TestDaemonSurvivesPastFirstSyncInterval(t *testing.T) {
 		SyncIntervalJitter: 0,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	// Cancel-only, so any exit before cancel() is the daemon's own.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- d.Run(ctx) }()
 
-	// Wait for multiple sync cycles — the daemon should NOT exit on its own.
+	// Wait for the daemon to start syncing, then let it run for multiple
+	// sync cycles — it should NOT exit on its own. The sleeps can only
+	// weaken the "still running" checks, never fail them.
+	waitFor(t, func() bool { return len(mock.getInitRequests()) > 0 }, "Expected daemon to initialize")
 	time.Sleep(1 * time.Second)
 
 	// Check if daemon exited prematurely.
 	select {
 	case err := <-errCh:
-		// Daemon exited — this is a bug unless context was cancelled.
-		if ctx.Err() == nil {
-			t.Fatalf("daemon exited prematurely after ~1s: %v; daemon should survive while parent is alive", err)
-		}
+		t.Fatalf("daemon exited prematurely after ~1s: %v; daemon should survive while parent is alive", err)
 	default:
 		// Good — daemon is still running.
 	}
@@ -2688,9 +2665,7 @@ func TestDaemonSurvivesPastFirstSyncInterval(t *testing.T) {
 
 	select {
 	case err := <-errCh:
-		if ctx.Err() == nil {
-			t.Fatalf("daemon exited prematurely after ~2s: %v; daemon should survive while parent is alive", err)
-		}
+		t.Fatalf("daemon exited prematurely after ~2s: %v; daemon should survive while parent is alive", err)
 	default:
 		// Good — daemon is still running after 2+ seconds.
 	}
@@ -2742,7 +2717,7 @@ func TestDaemonShutsDownOnParentDeathAtProductionInterval(t *testing.T) {
 	go func() { errCh <- d.Run(ctx) }()
 
 	// Let the daemon get past startup, then kill the parent.
-	time.Sleep(500 * time.Millisecond)
+	waitFor(t, func() bool { return len(mock.getInitRequests()) > 0 }, "Expected daemon to initialize before parent kill")
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatalf("kill parent: %v", err)
 	}
