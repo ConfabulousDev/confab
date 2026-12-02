@@ -34,7 +34,7 @@ cmd/  (uses all packages)
  │                      ├── provider ──┬── hookconfig ── config, logger
  │                      │              └── config, pathcanon, types, logger
  │                      ├── git ── types
- │                      └── config ── pathcanon, logger
+ │                      └── config ── pathcanon, utils, logger
  │
  ├── config
  ├── provider

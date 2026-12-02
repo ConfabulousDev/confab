@@ -8,26 +8,37 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ConfabulousDev/confab/pkg/pathcanon"
 )
 
 var allSkillProviders = []string{SkillProviderClaude, SkillProviderCodex, SkillProviderOpencode, SkillProviderCursor}
 
-func mustStub(t *testing.T, providerName, name string) string {
+func mustStub(t *testing.T, providerName, configDir, name string) string {
 	t.Helper()
-	stub, err := bundledSkillStub(providerName, name)
+	stub, err := bundledSkillStub(providerName, configDir, name)
 	if err != nil {
-		t.Fatalf("bundledSkillStub(%q, %q): %v", providerName, name, err)
+		t.Fatalf("bundledSkillStub(%q, %q, %q): %v", providerName, configDir, name, err)
 	}
 	return stub
 }
 
-func mustPayload(t *testing.T, providerName, name string) string {
+func mustPayload(t *testing.T, providerName, configDir, name string) string {
 	t.Helper()
-	payload, err := BundledSkillPayload(providerName, name)
+	payload, err := BundledSkillPayload(providerName, configDir, name)
 	if err != nil {
-		t.Fatalf("BundledSkillPayload(%q, %q): %v", providerName, name, err)
+		t.Fatalf("BundledSkillPayload(%q, %q, %q): %v", providerName, configDir, name, err)
 	}
 	return payload
+}
+
+func readSkill(t *testing.T, stateDir string) string {
+	t.Helper()
+	got, err := os.ReadFile(SkillPath(stateDir, retroSkillName))
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	return string(got)
 }
 
 // TestRetroStubTellsAgentToRunSkillsShow: every provider's installed stub
@@ -36,7 +47,7 @@ func mustPayload(t *testing.T, providerName, name string) string {
 func TestRetroStubTellsAgentToRunSkillsShow(t *testing.T) {
 	for _, p := range allSkillProviders {
 		t.Run(p, func(t *testing.T) {
-			stub := mustStub(t, p, retroSkillName)
+			stub := mustStub(t, p, "", retroSkillName)
 			for _, want := range []string{
 				"---\nname: retro\n",
 				"disable-model-invocation: true",
@@ -54,7 +65,7 @@ func TestRetroStubTellsAgentToRunSkillsShow(t *testing.T) {
 					t.Errorf("stub for %s must not name provider %s:\n%s", p, other, stub)
 				}
 			}
-			if strings.Contains(stub, "confab retro --output-dir") {
+			if strings.Contains(stub, "RETRO_DIR") {
 				t.Errorf("stub for %s must not inline the payload instructions:\n%s", p, stub)
 			}
 		})
@@ -77,13 +88,13 @@ func TestRetroPayloadRendersPerProvider(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.provider, func(t *testing.T) {
-			payload := mustPayload(t, tc.provider, retroSkillName)
+			payload := mustPayload(t, tc.provider, "", retroSkillName)
 			if strings.HasPrefix(payload, "---") || strings.Contains(payload, "allowed-tools:") {
 				t.Errorf("payload must not carry frontmatter:\n%s", payload)
 			}
 			for _, want := range []string{
 				"The user wants to retrospect on a session",
-				`confab retro --output-dir "$RETRO_DIR" <session-id>`,
+				"confab retro --provider " + tc.provider + ` --output-dir "$RETRO_DIR" <session-id>`,
 				tc.wantGlob,
 				tc.wantTail,
 			} {
@@ -99,10 +110,10 @@ func TestRetroPayloadRendersPerProvider(t *testing.T) {
 }
 
 func TestBundledSkillRenderersRejectUnknownSkill(t *testing.T) {
-	if _, err := BundledSkillPayload(SkillProviderClaude, "nope"); err == nil || !strings.Contains(err.Error(), "nope") {
+	if _, err := BundledSkillPayload(SkillProviderClaude, "", "nope"); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("BundledSkillPayload(unknown) error = %v, want an error naming the skill", err)
 	}
-	if _, err := bundledSkillStub(SkillProviderClaude, "nope"); err == nil {
+	if _, err := bundledSkillStub(SkillProviderClaude, "", "nope"); err == nil {
 		t.Error("bundledSkillStub(unknown) returned nil error")
 	}
 	if err := InstallBundledSkill(t.TempDir(), SkillProviderClaude, "nope"); err == nil {
@@ -150,11 +161,8 @@ func TestInstallBundledSkill_RewritesForOtherProvider(t *testing.T) {
 	if err := InstallBundledSkill(stateDir, SkillProviderCodex, retroSkillName); err != nil {
 		t.Fatalf("InstallBundledSkill() failed: %v", err)
 	}
-	got, err := os.ReadFile(SkillPath(stateDir, retroSkillName))
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
-	if want := mustStub(t, SkillProviderCodex, retroSkillName); string(got) != want {
+	got := readSkill(t, stateDir)
+	if want := mustStub(t, SkillProviderCodex, "", retroSkillName); got != want {
 		t.Errorf("skill must hold the codex stub; got:\n%s", got)
 	}
 }
@@ -172,7 +180,7 @@ func TestInstallBundledSkill(t *testing.T) {
 		t.Fatalf("Failed to read installed skill: %v", err)
 	}
 
-	if want := mustStub(t, SkillProviderClaude, retroSkillName); string(content) != want {
+	if want := mustStub(t, SkillProviderClaude, stateDir, retroSkillName); string(content) != want {
 		t.Errorf("installed skill must be the rendered stub; got:\n%s\nwant:\n%s", content, want)
 	}
 }
@@ -264,11 +272,7 @@ func TestInstallBundledSkill_BackupOnUpdate(t *testing.T) {
 	if string(bakContent) != oldContent {
 		t.Errorf("Backup content = %q, want %q", string(bakContent), oldContent)
 	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
-	if want := mustStub(t, SkillProviderClaude, retroSkillName); string(got) != want {
+	if got, want := readSkill(t, stateDir), mustStub(t, SkillProviderClaude, stateDir, retroSkillName); got != want {
 		t.Errorf("customized skill must be replaced by the stub; got:\n%s", got)
 	}
 
@@ -362,5 +366,115 @@ func TestInstallBundledSkill_FailsWhenBackupFails(t *testing.T) {
 	if string(got) != customContent {
 		t.Errorf("Install overwrote the customized file even though backup failed: got %q, want %q",
 			string(got), customContent)
+	}
+}
+
+// TestRetroStubBakesConfigDirForClaude (kata jpdh): a Claude install bakes its
+// own config dir into the stub's `confab skills show` command, so /retro run
+// from a custom-dir Claude reaches that dir's bound backend. The dir is the
+// canonical binding key, single-quoted for the shell.
+func TestRetroStubBakesConfigDirForClaude(t *testing.T) {
+	stateDir := t.TempDir()
+	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	}
+	want := "confab skills show retro --provider claude-code --config-dir '" + pathcanon.CanonicalDir(stateDir) + "'\n"
+	if got := readSkill(t, stateDir); !strings.Contains(got, want) {
+		t.Errorf("claude stub must contain %q; got:\n%s", want, got)
+	}
+}
+
+// TestRetroStubHasNoConfigDirForOtherProviders: only claude-code supports a
+// custom config dir, so the other providers' stubs carry --provider only.
+func TestRetroStubHasNoConfigDirForOtherProviders(t *testing.T) {
+	for _, p := range []string{SkillProviderCodex, SkillProviderOpencode, SkillProviderCursor} {
+		t.Run(p, func(t *testing.T) {
+			stateDir := t.TempDir()
+			if err := InstallBundledSkill(stateDir, p, retroSkillName); err != nil {
+				t.Fatalf("InstallBundledSkill() failed: %v", err)
+			}
+			got := readSkill(t, stateDir)
+			if strings.Contains(got, "--config-dir") {
+				t.Errorf("%s stub must not carry --config-dir; got:\n%s", p, got)
+			}
+			if want := "confab skills show retro --provider " + p + "\n"; !strings.Contains(got, want) {
+				t.Errorf("%s stub must contain %q; got:\n%s", p, want, got)
+			}
+		})
+	}
+}
+
+// TestRetroStubQuotesConfigDirWithSpacesAndQuotes: a dir holding spaces or a
+// single quote is rendered as one shell word.
+func TestRetroStubQuotesConfigDirWithSpacesAndQuotes(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "my claude's dir")
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	}
+	quoted := "'" + strings.ReplaceAll(pathcanon.CanonicalDir(stateDir), "'", `'\''`) + "'"
+	if !strings.Contains(quoted, `my claude'\''s dir`) {
+		t.Fatalf("test setup: unexpected quoted dir %q", quoted)
+	}
+	want := "--provider claude-code --config-dir " + quoted + "\n"
+	if got := readSkill(t, stateDir); !strings.Contains(got, want) {
+		t.Errorf("stub must contain %q; got:\n%s", want, got)
+	}
+}
+
+// TestRetroStubBakesCanonicalDirForSymlink: installing through a symlinked
+// path bakes the resolved dir, the same key bindings are stored under, so
+// `confab setup --config-dir <link>` and a SessionStart refresh from the real
+// dir render the same stub (no .bak churn).
+func TestRetroStubBakesCanonicalDirForSymlink(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	viaLink := mustStub(t, SkillProviderClaude, link, retroSkillName)
+	if viaReal := mustStub(t, SkillProviderClaude, real, retroSkillName); viaLink != viaReal {
+		t.Errorf("stub via symlink differs from stub via real dir:\n%s\nvs\n%s", viaLink, viaReal)
+	}
+	if strings.Contains(viaLink, "'"+link+"'") {
+		t.Errorf("stub must bake the canonical dir, not the symlink; got:\n%s", viaLink)
+	}
+}
+
+// TestRetroPayloadCarriesProviderAndConfigDir: the payload's `confab retro`
+// command carries the same --provider/--config-dir the stub passed to
+// `confab skills show`, so the fetch targets the stub's binding.
+func TestRetroPayloadCarriesProviderAndConfigDir(t *testing.T) {
+	dir := t.TempDir()
+	payload := mustPayload(t, SkillProviderClaude, dir, retroSkillName)
+	want := "confab retro --provider claude-code --config-dir '" + pathcanon.CanonicalDir(dir) + `' --output-dir "$RETRO_DIR" <session-id>`
+	if !strings.Contains(payload, want) {
+		t.Errorf("payload must contain %q; got:\n%s", want, payload)
+	}
+}
+
+// TestInstallBundledSkill_RewritesStubWithoutConfigDir: a Claude stub from
+// before kata jpdh (no --config-dir) counts as different and is rewritten.
+func TestInstallBundledSkill_RewritesStubWithoutConfigDir(t *testing.T) {
+	stateDir := t.TempDir()
+	path := SkillPath(stateDir, retroSkillName)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldStub := mustStub(t, SkillProviderClaude, "", retroSkillName)
+	if err := os.WriteFile(path, []byte(oldStub), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	}
+	if got := readSkill(t, stateDir); !strings.Contains(got, "--config-dir") {
+		t.Errorf("old stub must be rewritten with --config-dir; got:\n%s", got)
 	}
 }

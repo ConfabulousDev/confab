@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"text/template"
+
+	"github.com/ConfabulousDev/confab/pkg/pathcanon"
+	"github.com/ConfabulousDev/confab/pkg/utils"
 )
 
 const (
@@ -31,8 +34,23 @@ var bundledSkills = map[string]bundledSkill{
 var bundledSkillNames = []string{retroSkillName}
 
 // skillTarget is what a bundled skill's stub and payload are rendered for.
+// ConfigDir is the canonical config dir whose backend binding the skill's
+// confab commands target; it is set only for claude-code, the one provider
+// with per-config-dir bindings (kata jpdh).
 type skillTarget struct {
-	Provider string
+	Provider  string
+	ConfigDir string
+}
+
+// Flags renders the --provider (and, when set, --config-dir) flags that route
+// a skill's confab commands to the target's backend binding. The dir is
+// single-quoted for the shell, since it may contain spaces.
+func (t skillTarget) Flags() string {
+	flags := "--provider " + t.Provider
+	if t.ConfigDir != "" {
+		flags += " --config-dir " + utils.ShellSingleQuote(t.ConfigDir)
+	}
+	return flags
 }
 
 // IsCodex reports whether the target is Codex, whose local transcripts are
@@ -57,34 +75,41 @@ func lookupBundledSkill(name string) (bundledSkill, error) {
 	return skill, nil
 }
 
-// renderSkillTemplate renders one of skill name's templates for providerName.
-func renderSkillTemplate(tmpl *template.Template, providerName, name string) (string, error) {
+// renderSkillTemplate renders one of skill name's templates for providerName
+// and configDir ("" for none). configDir is canonicalized to the form bindings
+// are keyed by, so every spelling of a dir renders the same text.
+func renderSkillTemplate(tmpl *template.Template, providerName, configDir, name string) (string, error) {
+	target := skillTarget{Provider: providerName}
+	if configDir != "" {
+		target.ConfigDir = pathcanon.CanonicalDir(configDir)
+	}
 	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, skillTarget{Provider: providerName}); err != nil {
+	if err := tmpl.Execute(&buf, target); err != nil {
 		return "", fmt.Errorf("render %s skill: %w", name, err)
 	}
 	return buf.String(), nil
 }
 
 // bundledSkillStub returns the SKILL.md installed for name: a short stub that
-// tells the agent to run `confab skills show <name> --provider <providerName>`.
-func bundledSkillStub(providerName, name string) (string, error) {
+// tells the agent to run `confab skills show <name>` with the target's flags.
+func bundledSkillStub(providerName, configDir, name string) (string, error) {
 	skill, err := lookupBundledSkill(name)
 	if err != nil {
 		return "", err
 	}
-	return renderSkillTemplate(skill.stub, providerName, name)
+	return renderSkillTemplate(skill.stub, providerName, configDir, name)
 }
 
 // BundledSkillPayload returns the full instructions for name, rendered for
-// providerName. `confab skills show` prints it; the installed stub tells the
-// agent to run that command.
-func BundledSkillPayload(providerName, name string) (string, error) {
+// providerName and configDir ("" for the provider's default binding).
+// `confab skills show` prints it; the installed stub tells the agent to run
+// that command with the same flags.
+func BundledSkillPayload(providerName, configDir, name string) (string, error) {
 	skill, err := lookupBundledSkill(name)
 	if err != nil {
 		return "", err
 	}
-	return renderSkillTemplate(skill.payload, providerName, name)
+	return renderSkillTemplate(skill.payload, providerName, configDir, name)
 }
 
 // InstallBundledSkills installs every shipped skill into stateDir. It is
@@ -98,13 +123,19 @@ func InstallBundledSkills(stateDir, providerName string) error {
 	return nil
 }
 
-// InstallBundledSkill writes one shipped skill's stub to stateDir. A file
-// that already holds the stub is left untouched (no write, no backup). A file
-// that differs is backed up to SKILL.md.bak, replacing any earlier backup,
-// before it is overwritten; if the backup write fails, the install aborts
-// rather than overwriting user content.
+// InstallBundledSkill writes one shipped skill's stub to stateDir. A
+// claude-code stub bakes stateDir in as --config-dir, so the skill targets the
+// backend bound to the dir it was installed into (kata jpdh). A file that
+// already holds the stub is left untouched (no write, no backup). A file that
+// differs is backed up to SKILL.md.bak, replacing any earlier backup, before
+// it is overwritten; if the backup write fails, the install aborts rather than
+// overwriting user content.
 func InstallBundledSkill(stateDir, providerName, name string) error {
-	content, err := bundledSkillStub(providerName, name)
+	configDir := ""
+	if providerName == SkillProviderClaude {
+		configDir = stateDir
+	}
+	content, err := bundledSkillStub(providerName, configDir, name)
 	if err != nil {
 		return err
 	}

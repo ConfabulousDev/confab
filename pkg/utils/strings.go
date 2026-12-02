@@ -50,3 +50,10 @@ const (
 	// DefaultHTTPTimeout is used for API calls (validation, sync uploads, etc.)
 	DefaultHTTPTimeout = 30 * time.Second
 )
+
+// ShellSingleQuote wraps s in POSIX single quotes so a shell passes it through
+// verbatim as one word. Each embedded single quote closes the quoted run,
+// adds a backslash-escaped quote, and reopens it.
+func ShellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
