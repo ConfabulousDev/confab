@@ -92,6 +92,37 @@ func TestRootRun_UnknownCommandPrintsErrorOnce(t *testing.T) {
 	}
 }
 
+// `confab session get-summary` was removed (kata jvwq): it must fail as an
+// unknown command rather than print the session help and exit 0.
+func TestRootRun_SessionGetSummaryIsUnknownCommand(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	code, stderr := runCapturingStderr(t, []string{"session", "get-summary", "uuid-123"})
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if got := errorLines(stderr); len(got) != 1 || !strings.Contains(got[0], `unknown command "get-summary"`) {
+		t.Errorf("Error: lines = %q, want one unknown-command error for get-summary", got)
+	}
+}
+
+// A bare `confab session` still prints its help and succeeds.
+func TestRootRun_BareSessionPrintsHelp(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var buf strings.Builder
+	setRootOutput(t, &buf)
+	t.Cleanup(func() { rootCmd.SetArgs(nil) })
+	code := run([]string{"session"}, &buf)
+	out := buf.String()
+	if code != 0 {
+		t.Errorf("exit code = %d, want 0", code)
+	}
+	if !strings.Contains(out, "download") || !strings.Contains(out, "list-files") || strings.Contains(out, "get-summary") {
+		t.Errorf("session help must list download and list-files and not get-summary:\n%s", out)
+	}
+}
+
 // A runtime failure inside RunE (save's aggregate failure) must print one
 // "Error: " line and no usage dump.
 func TestRootRun_SaveRuntimeFailurePrintsOneErrorLineWithoutUsage(t *testing.T) {
@@ -152,14 +183,13 @@ func TestRootRun_RetrievalRuntimeFailurePrintsOneErrorLineWithoutUsage(t *testin
 	t.Cleanup(func() {
 		// RunE sets SilenceUsage on the command; undo it so later rootCmd
 		// tests (an arg error must still show usage) see the default.
-		for _, c := range []*cobra.Command{retroCmd, sessionGetSummaryCmd, sessionDownloadCmd, sessionListFilesCmd} {
+		for _, c := range []*cobra.Command{retroCmd, sessionDownloadCmd, sessionListFilesCmd} {
 			c.SilenceUsage = false
 		}
 	})
 
 	for _, args := range [][]string{
 		{"retro", "no-such-session"},
-		{"session", "get-summary", "no-such-session"},
 		{"session", "download", "no-such-session"},
 		{"session", "list-files", "no-such-session"},
 	} {

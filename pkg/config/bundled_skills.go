@@ -36,10 +36,13 @@ var bundledSkillNames = []string{retroSkillName}
 // skillTarget is what a bundled skill's stub and payload are rendered for.
 // ConfigDir is the canonical config dir whose backend binding the skill's
 // confab commands target; it is set only for claude-code, the one provider
-// with per-config-dir bindings (kata jpdh).
+// with per-config-dir bindings (kata jpdh). StateDir is the canonical local
+// state dir the payload's raw-transcript glob is rooted at; it is set only
+// when rendering a payload (the stub has no glob).
 type skillTarget struct {
 	Provider  string
 	ConfigDir string
+	StateDir  string
 }
 
 // Flags renders the --provider (and, when set, --config-dir) flags that route
@@ -56,6 +59,21 @@ func (t skillTarget) Flags() string {
 // IsCodex reports whether the target is Codex, whose local transcripts are
 // rollouts rather than Claude-style project JSONL.
 func (t skillTarget) IsCodex() bool { return t.Provider == SkillProviderCodex }
+
+// RawGlob is the Glob pattern for a session's local raw transcript under
+// StateDir, with <external_id> left for the agent to fill in. It is empty for
+// providers without a local lookup (Cursor and OpenCode go straight to
+// `confab session download`; kata 8n1q tracks adding theirs).
+func (t skillTarget) RawGlob() string {
+	switch t.Provider {
+	case SkillProviderClaude:
+		return filepath.Join(t.StateDir, "projects", "**", "<external_id>.jsonl")
+	case SkillProviderCodex:
+		return filepath.Join(t.StateDir, "sessions", "**", "rollout-*<external_id>.jsonl")
+	default:
+		return ""
+	}
+}
 
 // BundledSkillNames returns the shipped skill names in install order.
 func BundledSkillNames() []string {
@@ -75,13 +93,15 @@ func lookupBundledSkill(name string) (bundledSkill, error) {
 	return skill, nil
 }
 
-// renderSkillTemplate renders one of skill name's templates for providerName
-// and configDir ("" for none). configDir is canonicalized to the form bindings
-// are keyed by, so every spelling of a dir renders the same text.
-func renderSkillTemplate(tmpl *template.Template, providerName, configDir, name string) (string, error) {
-	target := skillTarget{Provider: providerName}
-	if configDir != "" {
-		target.ConfigDir = pathcanon.CanonicalDir(configDir)
+// renderSkillTemplate renders one of skill name's templates for providerName,
+// configDir and stateDir ("" for none). Both dirs are canonicalized (configDir
+// to the form bindings are keyed by), so every spelling of a dir renders the
+// same text.
+func renderSkillTemplate(tmpl *template.Template, providerName, configDir, stateDir, name string) (string, error) {
+	target := skillTarget{
+		Provider:  providerName,
+		ConfigDir: pathcanon.CanonicalDir(configDir),
+		StateDir:  pathcanon.CanonicalDir(stateDir),
 	}
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, target); err != nil {
@@ -97,19 +117,24 @@ func bundledSkillStub(providerName, configDir, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return renderSkillTemplate(skill.stub, providerName, configDir, name)
+	return renderSkillTemplate(skill.stub, providerName, configDir, "", name)
 }
 
 // BundledSkillPayload returns the full instructions for name, rendered for
 // providerName and configDir ("" for the provider's default binding).
+// stateDir is the provider's local state dir (for claude-code, configDir when
+// set), where the payload looks for local raw transcripts; it is required.
 // `confab skills show` prints it; the installed stub tells the agent to run
 // that command with the same flags.
-func BundledSkillPayload(providerName, configDir, name string) (string, error) {
+func BundledSkillPayload(providerName, configDir, stateDir, name string) (string, error) {
 	skill, err := lookupBundledSkill(name)
 	if err != nil {
 		return "", err
 	}
-	return renderSkillTemplate(skill.payload, providerName, configDir, name)
+	if stateDir == "" {
+		return "", fmt.Errorf("render %s skill: no state dir for provider %s", name, providerName)
+	}
+	return renderSkillTemplate(skill.payload, providerName, configDir, stateDir, name)
 }
 
 // InstallBundledSkills installs every shipped skill into stateDir. It is

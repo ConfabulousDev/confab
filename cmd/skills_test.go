@@ -125,13 +125,22 @@ func runSkillsShowWithDir(t *testing.T, providerName, configDir string, args ...
 }
 
 func TestSkillsShowPrintsProviderPayload(t *testing.T) {
+	setupSkillsCommandEnv(t)
 	for _, p := range []string{provider.NameClaudeCode, provider.NameCodex, provider.NameOpencode, provider.NameCursor} {
 		t.Run(p, func(t *testing.T) {
 			got, err := runSkillsShow(t, p, "retro")
 			if err != nil {
 				t.Fatalf("skills show retro --provider %s: %v", p, err)
 			}
-			want, err := config.BundledSkillPayload(p, "", "retro")
+			prov, err := provider.Get(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stateDir, err := prov.StateDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := config.BundledSkillPayload(p, "", stateDir, "retro")
 			if err != nil {
 				t.Fatalf("BundledSkillPayload: %v", err)
 			}
@@ -142,13 +151,31 @@ func TestSkillsShowPrintsProviderPayload(t *testing.T) {
 	}
 }
 
-func TestSkillsShowCodexPrintsRolloutGlob(t *testing.T) {
+// TestSkillsShowCodexGlobHonoursCodexDir (kata jvwq): the Codex rollout glob
+// is rooted at the Codex state dir, so CONFAB_CODEX_DIR moves it.
+func TestSkillsShowCodexGlobHonoursCodexDir(t *testing.T) {
+	_, _, codexDir, _ := setupSkillsCommandEnv(t)
 	got, err := runSkillsShow(t, provider.NameCodex, "retro")
 	if err != nil {
 		t.Fatalf("skills show: %v", err)
 	}
-	if !strings.Contains(got, "~/.codex/sessions/**/rollout-*<external_id>.jsonl") {
-		t.Errorf("codex payload must point at Codex rollouts; got:\n%s", got)
+	want := "Glob: " + filepath.Join(pathcanon.CanonicalDir(codexDir), "sessions", "**", "rollout-*<external_id>.jsonl")
+	if !strings.Contains(got, want) {
+		t.Errorf("codex payload must contain %q; got:\n%s", want, got)
+	}
+}
+
+// TestSkillsShowClaudeGlobHonoursClaudeDir: without --config-dir, the Claude
+// glob is rooted at the Claude state dir (CONFAB_CLAUDE_DIR-aware).
+func TestSkillsShowClaudeGlobHonoursClaudeDir(t *testing.T) {
+	_, claudeDir, _, _ := setupSkillsCommandEnv(t)
+	got, err := runSkillsShow(t, provider.NameClaudeCode, "retro")
+	if err != nil {
+		t.Fatalf("skills show: %v", err)
+	}
+	want := "Glob: " + filepath.Join(pathcanon.CanonicalDir(claudeDir), "projects", "**", "<external_id>.jsonl")
+	if !strings.Contains(got, want) {
+		t.Errorf("claude payload must contain %q; got:\n%s", want, got)
 	}
 }
 
@@ -200,8 +227,9 @@ func TestSkillsShowIsListedInHelpWithOneArg(t *testing.T) {
 }
 
 // TestSkillsShowPassesConfigDirIntoPayload (kata jpdh): --config-dir is
-// rendered into the payload's `confab retro` command, single-quoted, as the
-// canonical binding key.
+// rendered into the payload's `confab retro` and `confab session download`
+// commands, single-quoted, as the canonical binding key, and roots the local
+// raw glob (kata jvwq).
 func TestSkillsShowPassesConfigDirIntoPayload(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "claude dir")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -211,9 +239,15 @@ func TestSkillsShowPassesConfigDirIntoPayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("skills show --config-dir: %v", err)
 	}
-	want := "confab retro --provider claude-code --config-dir '" + pathcanon.CanonicalDir(dir) + "' --output-dir"
-	if !strings.Contains(got, want) {
-		t.Errorf("payload must contain %q; got:\n%s", want, got)
+	canon := pathcanon.CanonicalDir(dir)
+	for _, want := range []string{
+		"confab retro --provider claude-code --config-dir '" + canon + "' <session-id>",
+		"confab session download --provider claude-code --config-dir '" + canon + "' --output-dir",
+		"Glob: " + filepath.Join(canon, "projects", "**", "<external_id>.jsonl"),
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("payload must contain %q; got:\n%s", want, got)
+		}
 	}
 }
 

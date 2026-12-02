@@ -1,5 +1,5 @@
 // ABOUTME: Tests for newAuthedClientForBinding — the shared binding-aware client
-// ABOUTME: resolver used by the retrieval commands (session get-summary/download/list-files + retro).
+// ABOUTME: resolver used by the retrieval commands (session download/list-files + retro).
 package cmd
 
 import (

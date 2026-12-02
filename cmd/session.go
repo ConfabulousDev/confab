@@ -1,4 +1,4 @@
-// ABOUTME: Parent command for session-related subcommands (get-summary, download, list-files).
+// ABOUTME: Parent command for session-related subcommands (download, list-files).
 // ABOUTME: Groups commands for querying and retrieving session data from the backend.
 package cmd
 
@@ -16,6 +16,13 @@ var sessionCmd = &cobra.Command{
 	Use:   "session",
 	Short: "Query and retrieve sessions",
 	Long:  `Commands for querying and retrieving session data from the backend. Works for sessions captured from any supported provider.`,
+	// Runnable with no args so cobra validates them: an unknown subcommand
+	// (such as the removed get-summary) is an "unknown command" error instead
+	// of the help text with exit 0. A bare `confab session` prints help.
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return cmd.Help()
+	},
 }
 
 func init() {
