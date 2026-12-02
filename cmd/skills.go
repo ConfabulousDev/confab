@@ -12,7 +12,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var skillsProviderName string
+var (
+	skillsProviderName  string
+	skillsShowConfigDir string
+)
 
 var skillsCmd = &cobra.Command{
 	Use:   "skills",
@@ -20,8 +23,9 @@ var skillsCmd = &cobra.Command{
 	Long: `Add, remove, or show bundled Confabulous Code skills for supported providers.
 
 The installed SKILL.md is a short stub that tells the agent to run
-"confab skills show <name> --provider <provider>", so a skill's instructions
-always match the installed confab version.`,
+"confab skills show <name> --provider <provider>" (plus --config-dir <dir> for
+a Claude Code install), so a skill's instructions always match the installed
+confab version.`,
 }
 
 var skillsAddCmd = &cobra.Command{
@@ -92,9 +96,13 @@ var skillsShowCmd = &cobra.Command{
 	Use:   "show <name>",
 	Short: "Print a skill's instructions",
 	Long: `Prints the full instructions for a bundled skill, rendered for --provider
-(required). The installed skill stub tells the agent to run this command.`,
-	Example: `  confab skills show retro --provider claude-code`,
-	Args:    cobra.ExactArgs(1),
+(required). The installed skill stub tells the agent to run this command.
+
+--config-dir (claude-code only) is passed through into the instructions'
+confab commands, so they target the backend bound to that config dir.`,
+	Example: `  confab skills show retro --provider claude-code
+  confab skills show retro --provider claude-code --config-dir ~/work-claude`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if skillsProviderName == "" {
 			return errors.New(`required flag(s) "provider" not set`)
@@ -103,7 +111,12 @@ var skillsShowCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		payload, err := config.BundledSkillPayload(providerName, args[0])
+		// A custom config dir is claude-code only; GetWithDir enforces that
+		// rule for every --config-dir command.
+		if _, err := provider.GetWithDir(providerName, skillsShowConfigDir); err != nil {
+			return err
+		}
+		payload, err := config.BundledSkillPayload(providerName, skillsShowConfigDir, args[0])
 		if err != nil {
 			return err
 		}
@@ -122,6 +135,7 @@ func skillsRemoveTargets() ([]provider.Provider, error) {
 
 func init() {
 	skillsCmd.PersistentFlags().StringVar(&skillsProviderName, "provider", "", "Provider (claude-code, codex, opencode, or cursor); required for show, defaults to detected providers for add and all providers for remove")
+	skillsShowCmd.Flags().StringVar(&skillsShowConfigDir, "config-dir", "", "Render the instructions for the backend bound to this Claude Code config dir (claude-code only)")
 	rootCmd.AddCommand(skillsCmd)
 	skillsCmd.AddCommand(skillsAddCmd)
 	skillsCmd.AddCommand(skillsRemoveCmd)

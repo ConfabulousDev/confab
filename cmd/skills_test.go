@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ConfabulousDev/confab/pkg/config"
+	"github.com/ConfabulousDev/confab/pkg/pathcanon"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 )
 
@@ -21,9 +22,9 @@ func setupSkillsCommandEnv(t *testing.T) (tmpDir, claudeDir, codexDir, cursorDir
 	t.Setenv(provider.ClaudeStateDirEnv, claudeDir)
 	t.Setenv(provider.CodexStateDirEnv, codexDir)
 	t.Setenv(provider.CursorStateDirEnv, cursorDir)
-	origProvider := skillsProviderName
-	skillsProviderName = ""
-	t.Cleanup(func() { skillsProviderName = origProvider })
+	origProvider, origConfigDir := skillsProviderName, skillsShowConfigDir
+	skillsProviderName, skillsShowConfigDir = "", ""
+	t.Cleanup(func() { skillsProviderName, skillsShowConfigDir = origProvider, origConfigDir })
 	return tmpDir, claudeDir, codexDir, cursorDir
 }
 
@@ -107,9 +108,15 @@ func TestSkillsRemoveRemovesFromAllProviderDirs(t *testing.T) {
 // providerName and returns what it printed to stdout.
 func runSkillsShow(t *testing.T, providerName string, args ...string) (string, error) {
 	t.Helper()
-	orig := skillsProviderName
-	skillsProviderName = providerName
-	t.Cleanup(func() { skillsProviderName = orig })
+	return runSkillsShowWithDir(t, providerName, "", args...)
+}
+
+// runSkillsShowWithDir is runSkillsShow with --config-dir set to configDir.
+func runSkillsShowWithDir(t *testing.T, providerName, configDir string, args ...string) (string, error) {
+	t.Helper()
+	origProvider, origConfigDir := skillsProviderName, skillsShowConfigDir
+	skillsProviderName, skillsShowConfigDir = providerName, configDir
+	t.Cleanup(func() { skillsProviderName, skillsShowConfigDir = origProvider, origConfigDir })
 	var out bytes.Buffer
 	skillsShowCmd.SetOut(&out)
 	t.Cleanup(func() { skillsShowCmd.SetOut(nil) })
@@ -124,7 +131,7 @@ func TestSkillsShowPrintsProviderPayload(t *testing.T) {
 			if err != nil {
 				t.Fatalf("skills show retro --provider %s: %v", p, err)
 			}
-			want, err := config.BundledSkillPayload(p, "retro")
+			want, err := config.BundledSkillPayload(p, "", "retro")
 			if err != nil {
 				t.Fatalf("BundledSkillPayload: %v", err)
 			}
@@ -189,5 +196,40 @@ func TestSkillsShowIsListedInHelpWithOneArg(t *testing.T) {
 	}
 	if !found {
 		t.Error("show must be registered under confab skills")
+	}
+}
+
+// TestSkillsShowPassesConfigDirIntoPayload (kata jpdh): --config-dir is
+// rendered into the payload's `confab retro` command, single-quoted, as the
+// canonical binding key.
+func TestSkillsShowPassesConfigDirIntoPayload(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "claude dir")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := runSkillsShowWithDir(t, provider.NameClaudeCode, dir, "retro")
+	if err != nil {
+		t.Fatalf("skills show --config-dir: %v", err)
+	}
+	want := "confab retro --provider claude-code --config-dir '" + pathcanon.CanonicalDir(dir) + "' --output-dir"
+	if !strings.Contains(got, want) {
+		t.Errorf("payload must contain %q; got:\n%s", want, got)
+	}
+}
+
+// TestSkillsShowRejectsConfigDirForNonClaude: a custom config dir is
+// claude-code only (the provider.GetWithDir rule), so the other providers
+// error and print nothing.
+func TestSkillsShowRejectsConfigDirForNonClaude(t *testing.T) {
+	for _, p := range []string{provider.NameCodex, provider.NameOpencode, provider.NameCursor} {
+		t.Run(p, func(t *testing.T) {
+			out, err := runSkillsShowWithDir(t, p, t.TempDir(), "retro")
+			if err == nil || !strings.Contains(err.Error(), "config-dir") {
+				t.Fatalf("skills show --provider %s --config-dir: err = %v, want a --config-dir error", p, err)
+			}
+			if out != "" {
+				t.Errorf("nothing must be printed on error; got %q", out)
+			}
+		})
 	}
 }

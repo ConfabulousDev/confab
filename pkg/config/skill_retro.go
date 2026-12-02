@@ -1,5 +1,5 @@
 // ABOUTME: The /retro bundled skill: the installed SKILL.md stub and the full instructions
-// ABOUTME: (payload) that `confab skills show retro` prints, both rendered per provider.
+// ABOUTME: (payload) that `confab skills show retro` prints, both rendered per provider and config dir.
 package config
 
 import "text/template"
@@ -8,7 +8,9 @@ const retroSkillName = "retro"
 
 // retroStub is the SKILL.md installed for the /retro slash command. It only
 // tells the agent to fetch the instructions from the binary, so they update
-// with confab instead of with the installed file.
+// with confab instead of with the installed file. Its flags (--provider, plus
+// --config-dir for claude-code) are passed through into the payload's
+// commands, so /retro fetches from the install dir's backend binding.
 var retroStub = template.Must(template.New("retro-stub").Parse(`---
 name: retro
 description: Review and discuss a session transcript
@@ -20,7 +22,7 @@ allowed-tools: Bash(confab skills show *), Bash(confab retro *), Read, Glob
 Run this command and follow the instructions it prints:
 
 ` + "```bash" + `
-confab skills show retro --provider {{.Provider}}
+confab skills show retro {{.Flags}}
 ` + "```" + `
 
 The arguments for those instructions are: $ARGUMENTS
@@ -42,7 +44,7 @@ everything after it is the user's question or focus area (may be empty).
 
 ` + "```bash" + `
 RETRO_DIR="/tmp/retro-$(date +%s)"
-confab retro --output-dir "$RETRO_DIR" <session-id>
+confab retro {{.Flags}} --output-dir "$RETRO_DIR" <session-id>
 ` + "```" + `
 
    This writes two files (response.json and transcript.xml) to the output

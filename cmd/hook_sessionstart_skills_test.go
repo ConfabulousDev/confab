@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ConfabulousDev/confab/pkg/config"
+	"github.com/ConfabulousDev/confab/pkg/pathcanon"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/ConfabulousDev/confab/pkg/types"
+	"github.com/ConfabulousDev/confab/pkg/utils"
 )
 
 const skillHookSessionID = "11111111-2222-3333-4444-555555555555"
@@ -78,30 +81,30 @@ func writeClaudeBinding(t *testing.T, dir string) {
 	}
 }
 
+// assertSkillIsStub checks that stateDir holds the current stub for
+// providerName in that dir: re-running the installer must leave it unchanged
+// (the installer skips a file that already holds its rendered stub). A Claude
+// stub must also carry the dir itself as --config-dir (kata jpdh), so /retro
+// targets that dir's backend binding.
 func assertSkillIsStub(t *testing.T, stateDir, providerName string) {
 	t.Helper()
-	got, err := os.ReadFile(config.SkillPath(stateDir, "retro"))
+	path := config.SkillPath(stateDir, "retro")
+	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("SessionStart must install the %s skill in %s: %v", providerName, stateDir, err)
 	}
-	if want := renderedStub(t, providerName); string(got) != want {
-		t.Errorf("SessionStart must write the %s stub; got:\n%s\nwant:\n%s", providerName, got, want)
-	}
-}
-
-// renderedStub renders the stub by installing it into a scratch dir, so the
-// tests compare against exactly what the installer writes.
-func renderedStub(t *testing.T, providerName string) string {
-	t.Helper()
-	scratch := t.TempDir()
-	if err := config.InstallBundledSkill(scratch, providerName, "retro"); err != nil {
+	if err := config.InstallBundledSkill(stateDir, providerName, "retro"); err != nil {
 		t.Fatalf("InstallBundledSkill: %v", err)
 	}
-	b, err := os.ReadFile(config.SkillPath(scratch, "retro"))
-	if err != nil {
-		t.Fatalf("read scratch stub: %v", err)
+	if again, err := os.ReadFile(path); err != nil || string(again) != string(got) {
+		t.Errorf("SessionStart must write the current %s stub; got:\n%s\nwant:\n%s", providerName, got, again)
 	}
-	return string(b)
+	if providerName == provider.NameClaudeCode {
+		want := "--config-dir " + utils.ShellSingleQuote(pathcanon.CanonicalDir(stateDir))
+		if !strings.Contains(string(got), want) {
+			t.Errorf("claude stub in %s must carry %q; got:\n%s", stateDir, want, got)
+		}
+	}
 }
 
 func assertNoSkill(t *testing.T, stateDir string) {
