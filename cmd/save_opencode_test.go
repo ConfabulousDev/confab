@@ -126,6 +126,35 @@ func TestSaveOpencode_RootWithChildren_UploadsTree(t *testing.T) {
 	}
 }
 
+// TestSaveOpencode_ChildWithoutCompleteMessage_Skipped asserts that a child
+// with nothing complete to materialize is skipped rather than registered
+// (kata azde): the save succeeds, uploads only the root, and writes no child
+// file.
+func TestSaveOpencode_ChildWithoutCompleteMessage_Skipped(t *testing.T) {
+	backend := &opencodeSaveBackend{caps: capsResponder{opencodeSubagents: true}}
+	server := httptest.NewServer(backend)
+	defer server.Close()
+
+	b := setupOpencodeSaveEnv(t, server.URL)
+	const root = "ses_save_empty_child_root"
+	const child = "ses_save_empty_child_child"
+	b.AddSessionWithDir(root, "", "/work")
+	b.AddSessionWithDir(child, root, "/work")
+	b.AddMessage(root, "msg_"+root, opencodetest.UserTextMessage("hi"))
+	b.AddPart("msg_"+root, "prt_"+root, opencodetest.TextPart("hi"))
+
+	if err := saveViaDefault(t, provider.Opencode{}, []string{root}); err != nil {
+		t.Fatalf("save must succeed when a child has no complete message: %v", err)
+	}
+	if backend.chunkCount != 1 {
+		t.Errorf("chunks = %d, want 1 (root only; the empty child is skipped)", backend.chunkCount)
+	}
+	childPath := filepath.Join(os.Getenv("HOME"), ".confab", "opencode", root, "children", child, "messages.jsonl")
+	if _, err := os.Stat(childPath); !os.IsNotExist(err) {
+		t.Errorf("expected no child file, stat err = %v", err)
+	}
+}
+
 // TestSaveOpencode_ChildID_ResolvesToRoot asserts saving a descendant id walks
 // to the root and uploads the whole tree under the root session.
 func TestSaveOpencode_ChildID_ResolvesToRoot(t *testing.T) {
