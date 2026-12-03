@@ -49,18 +49,21 @@ func (l Level) String() string {
 	}
 }
 
-// Logger manages logging to file and optionally stderr
+// Logger manages logging to the log file (or to stderr when the file can't be set up)
 type Logger struct {
 	file       io.WriteCloser
 	logger     *log.Logger
 	level      Level
 	mu         sync.Mutex
-	alsoStderr bool   // Also write to stderr
 	sessionCtx string // Session context prefix (e.g., "session=abc123")
 }
 
+// instance and initErr are written only inside once.Do (and by
+// ResetForTesting). Init and Get read them after once.Do, which gives the
+// happens-before edge.
 var (
 	instance *Logger
+	initErr  error
 	once     sync.Once
 )
 
@@ -68,11 +71,15 @@ var (
 // This allows tests to re-initialize the logger with different settings.
 // Most tests don't need this - the auto-discard behavior handles isolation.
 // Use this when testing logger initialization itself or verifying log output.
+//
+// It is not synchronised: call it only when no goroutine (including one left
+// behind by an earlier test) can still be logging.
 func ResetForTesting() {
 	if instance != nil && instance.file != nil {
 		instance.file.Close()
 	}
 	instance = nil
+	initErr = nil
 	once = sync.Once{}
 }
 
@@ -96,72 +103,70 @@ func SetupForTesting(t *testing.T) string {
 	return logDir
 }
 
-// Init initializes the logger (creates log directory and file).
+// Init initializes the logger (creates log directory and file). It runs once;
+// every later call returns the first call's result.
+//
+// If the log file can't be set up, Init returns the error and the logger
+// writes to stderr instead, so Get never returns nil.
 //
 // Test isolation: When running under `go test` (detected via testing.Testing()),
 // if CONFAB_LOG_DIR is not explicitly set, logs are discarded to avoid polluting
 // the real log file. Tests that need to verify log output should set CONFAB_LOG_DIR
 // to a temp directory.
 func Init() error {
-	var err error
 	once.Do(func() {
-		logDir := os.Getenv(LogDirEnv)
-
-		// Auto-discard logs in tests unless explicitly configured
-		if logDir == "" && testing.Testing() {
-			instance = &Logger{
-				logger: log.New(io.Discard, "", 0),
-				level:  INFO,
-			}
-			return
-		}
-
-		if logDir == "" {
-			dir, dirErr := confabpath.Subpath("logs")
-			if dirErr != nil {
-				err = dirErr
-				return
-			}
-			logDir = dir
-		}
-
-		if mkdirErr := os.MkdirAll(logDir, 0700); mkdirErr != nil {
-			err = fmt.Errorf("failed to create log directory: %w", mkdirErr)
-			return
-		}
-
-		// Use lumberjack for automatic log rotation
-		rotator := &lumberjack.Logger{
-			Filename:   filepath.Join(logDir, logFileName),
-			MaxSize:    maxSizeMB,   // megabytes
-			MaxAge:     maxAgeDays,  // days
-			MaxBackups: maxBackups,  // number of old files
-			Compress:   compressOld, // compress old files
-			LocalTime:  true,        // use local time for filenames
-		}
-
-		instance = &Logger{
-			file:       rotator,
-			logger:     log.New(rotator, "", 0), // We'll format manually
-			level:      INFO,
-			alsoStderr: false,
-		}
+		instance, initErr = build()
 	})
-	return err
+	return initErr
 }
 
-// Get returns the logger instance (initializes if needed)
-func Get() *Logger {
-	if instance == nil {
-		if err := Init(); err != nil {
-			// Fallback to stderr-only logger
-			instance = &Logger{
-				logger:     log.New(os.Stderr, "", 0),
-				level:      INFO,
-				alsoStderr: true,
-			}
-		}
+// build creates the singleton logger. On error it returns a stderr logger
+// alongside the error, never nil.
+func build() (*Logger, error) {
+	logDir := os.Getenv(LogDirEnv)
+
+	// Auto-discard logs in tests unless explicitly configured
+	if logDir == "" && testing.Testing() {
+		return newLogger(nil, io.Discard), nil
 	}
+
+	if logDir == "" {
+		dir, err := confabpath.Subpath("logs")
+		if err != nil {
+			return newLogger(nil, os.Stderr), err
+		}
+		logDir = dir
+	}
+
+	if err := os.MkdirAll(logDir, 0700); err != nil {
+		return newLogger(nil, os.Stderr), fmt.Errorf("failed to create log directory: %w", err)
+	}
+
+	// Use lumberjack for automatic log rotation
+	rotator := &lumberjack.Logger{
+		Filename:   filepath.Join(logDir, logFileName),
+		MaxSize:    maxSizeMB,   // megabytes
+		MaxAge:     maxAgeDays,  // days
+		MaxBackups: maxBackups,  // number of old files
+		Compress:   compressOld, // compress old files
+		LocalTime:  true,        // use local time for filenames
+	}
+	return newLogger(rotator, rotator), nil
+}
+
+// newLogger returns an INFO-level logger writing formatted lines to w.
+// file is closed by Close; nil when w is not owned by the logger.
+func newLogger(file io.WriteCloser, w io.Writer) *Logger {
+	return &Logger{
+		file:   file,
+		logger: log.New(w, "", 0), // We'll format manually
+		level:  INFO,
+	}
+}
+
+// Get returns the logger instance, initializing it if needed. Never nil.
+func Get() *Logger {
+	_ = Init() // on failure instance is the stderr fallback
 	return instance
 }
 
@@ -178,13 +183,6 @@ func (l *Logger) SetLevel(level Level) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.level = level
-}
-
-// SetAlsoStderr sets whether to also write to stderr
-func (l *Logger) SetAlsoStderr(enabled bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.alsoStderr = enabled
 }
 
 // setSessionContext sets a session context that will be included in all log lines.
@@ -237,15 +235,7 @@ func (l *Logger) log(level Level, format string, args ...interface{}) {
 		logLine = fmt.Sprintf("[%s] %s: %s\n", timestamp, level, message)
 	}
 
-	// Write to log file
-	if l.logger != nil {
-		l.logger.Print(logLine)
-	}
-
-	// Also write to stderr if enabled
-	if l.alsoStderr {
-		fmt.Fprint(os.Stderr, logLine)
-	}
+	l.logger.Print(logLine)
 }
 
 // Debug logs a debug message

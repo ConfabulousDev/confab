@@ -2,6 +2,7 @@ package logger
 
 import (
 	"bytes"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -59,10 +60,9 @@ func TestLogLevels(t *testing.T) {
 	defer tmpFile.Close()
 
 	logger := &Logger{
-		file:       tmpFile,
-		logger:     log.New(tmpFile, "", 0),
-		level:      INFO,
-		alsoStderr: false,
+		file:   tmpFile,
+		logger: log.New(tmpFile, "", 0),
+		level:  INFO,
 	}
 
 	// Test logging at different levels
@@ -119,10 +119,9 @@ func TestLogFormat(t *testing.T) {
 	defer tmpFile.Close()
 
 	logger := &Logger{
-		file:       tmpFile,
-		logger:     log.New(tmpFile, "", 0),
-		level:      INFO,
-		alsoStderr: false,
+		file:   tmpFile,
+		logger: log.New(tmpFile, "", 0),
+		level:  INFO,
 	}
 
 	// Log a message
@@ -149,64 +148,6 @@ func TestLogFormat(t *testing.T) {
 	// Verify timestamp format (YYYY-MM-DD HH:MM:SS)
 	if !strings.Contains(logLine, time.Now().Format("2006-01-02")) {
 		t.Errorf("Log line missing valid timestamp. Got: %s", logLine)
-	}
-}
-
-func TestSetAlsoStderr(t *testing.T) {
-	// Create temp file for logger
-	tmpFile, err := os.CreateTemp("", "test-log-*.log")
-	if err != nil {
-		t.Fatalf("Failed to create temp file: %v", err)
-	}
-	defer os.Remove(tmpFile.Name())
-	defer tmpFile.Close()
-
-	logger := &Logger{
-		file:       tmpFile,
-		logger:     log.New(tmpFile, "", 0),
-		level:      INFO,
-		alsoStderr: false,
-	}
-
-	// Capture stderr
-	oldStderr := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
-
-	// Log without alsoStderr
-	logger.Info("message 1")
-	w.Close()
-
-	stderrContent := make([]byte, 1024)
-	n, _ := r.Read(stderrContent)
-	r.Close()
-	os.Stderr = oldStderr
-
-	if n > 0 {
-		t.Errorf("Expected no stderr output with alsoStderr=false, got: %s", string(stderrContent[:n]))
-	}
-
-	// Now enable alsoStderr
-	logger.SetAlsoStderr(true)
-
-	// Capture stderr again
-	r2, w2, _ := os.Pipe()
-	os.Stderr = w2
-
-	logger.Info("message 2")
-	w2.Close()
-
-	stderrContent2 := make([]byte, 1024)
-	n2, _ := r2.Read(stderrContent2)
-	r2.Close()
-	os.Stderr = oldStderr
-
-	if n2 == 0 {
-		t.Error("Expected stderr output with alsoStderr=true, got nothing")
-	}
-
-	if !bytes.Contains(stderrContent2[:n2], []byte("message 2")) {
-		t.Errorf("Stderr output missing expected message. Got: %s", string(stderrContent2[:n2]))
 	}
 }
 
@@ -242,10 +183,9 @@ func TestConcurrentLogging(t *testing.T) {
 	defer tmpFile.Close()
 
 	logger := &Logger{
-		file:       tmpFile,
-		logger:     log.New(tmpFile, "", 0),
-		level:      INFO,
-		alsoStderr: false,
+		file:   tmpFile,
+		logger: log.New(tmpFile, "", 0),
+		level:  INFO,
 	}
 
 	// Log from multiple goroutines concurrently
@@ -437,5 +377,100 @@ func TestClose(t *testing.T) {
 	err = Close()
 	if err != nil {
 		t.Errorf("Close() with nil instance error = %v", err)
+	}
+}
+
+// captureStderr redirects os.Stderr to a pipe until the test ends and returns
+// a function that restores it and yields everything written so far.
+func captureStderr(t *testing.T) func() string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	restored := false
+	restore := func() string {
+		if restored {
+			return ""
+		}
+		restored = true
+		os.Stderr = old
+		w.Close()
+		out, _ := io.ReadAll(r)
+		r.Close()
+		return string(out)
+	}
+	t.Cleanup(func() { restore() })
+	return restore
+}
+
+func TestInitFailureFallsBackToStderrLogger(t *testing.T) {
+	// The log directory's parent is a regular file, so MkdirAll fails
+	// with ENOTDIR.
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(LogDirEnv, filepath.Join(blocker, "sub"))
+	ResetForTesting()
+	t.Cleanup(ResetForTesting)
+	restore := captureStderr(t)
+
+	firstErr := Init()
+	if firstErr == nil {
+		t.Fatal("Init() must fail when the log directory cannot be created")
+	}
+	if secondErr := Init(); secondErr != firstErr {
+		t.Errorf("a later Init() must return the original error %v, got %v", firstErr, secondErr)
+	}
+
+	l := Get()
+	if l == nil {
+		t.Fatal("Get() must return a non-nil logger after Init failure")
+	}
+	if Get() != l {
+		t.Error("Get() must return the same fallback logger on every call")
+	}
+
+	Info("fallback-line %d", 42)
+	out := restore()
+	if got := strings.Count(out, "fallback-line 42"); got != 1 {
+		t.Errorf("fallback logger must write each line to stderr exactly once, got %d in %q", got, out)
+	}
+	if !strings.Contains(out, "INFO:") {
+		t.Errorf("fallback line must keep the standard format, got %q", out)
+	}
+}
+
+func TestGetConcurrentFirstUseReturnsOneInstance(t *testing.T) {
+	t.Setenv(LogDirEnv, t.TempDir())
+	ResetForTesting()
+	t.Cleanup(ResetForTesting)
+
+	const n = 16
+	start := make(chan struct{})
+	got := make([]*Logger, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			Info("first use %d", i)
+			got[i] = Get()
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, l := range got {
+		if l == nil {
+			t.Fatalf("goroutine %d: Get() returned nil", i)
+		}
+		if l != got[0] {
+			t.Errorf("goroutine %d: Get() returned a different instance", i)
+		}
 	}
 }
