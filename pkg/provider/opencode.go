@@ -29,12 +29,61 @@ func (Opencode) CLIBinaryName() string { return "opencode" }
 
 func (Opencode) SupportsCommitLinking() bool { return false }
 
-func (p Opencode) ParseSessionHook(r io.Reader) (HookInput, error) {
+// ParseSessionHook reads the JSON payload piped from the TS plugin: session_id,
+// cwd and optional parent_id + parent_pid. There is no transcript path, since
+// OpenCode data lives in the local SQLite DB, which the daemon resolves itself.
+//
+// CF-549: session.created carries cwd + parent_id inline (fast path).
+// Reconcile events (session.status/updated/compacted/error) carry only
+// session_id, so resolve cwd + parent_id from the SQLite DB. A DB resolution
+// failure is never an error: empty cwd just means we lose the
+// git-info-from-cwd fallback; empty parent_id is the correct root default.
+func (p Opencode) ParseSessionHook(r io.Reader) (SessionStart, error) {
 	in, err := p.ReadSessionHookInput(r)
 	if err != nil {
-		return nil, err
+		return SessionStart{}, err
 	}
-	return opencodeHookInputAdapter{inner: in}, nil
+
+	ss := SessionStart{
+		ExternalID:      in.SessionID,
+		CWD:             in.CWD,
+		ParentPID:       in.ParentPID,
+		SessionParentID: in.ParentID,
+	}
+
+	if ss.CWD == "" {
+		cwd, parentID, lookupErr := resolveOpencodeSessionInfo(in.SessionID)
+		if lookupErr != nil {
+			logger.Warn("Failed to resolve OpenCode session info for %s: %v; using defaults",
+				in.SessionID, lookupErr)
+		} else {
+			ss.CWD = cwd
+			// Preserve inline parent_id when set: the DB read can return ""
+			// for sql.ErrNoRows (row not yet committed), and we must not
+			// clobber a plugin-supplied parent into root status, which
+			// would let ShouldSpawnForInput spawn a daemon for a subagent.
+			if ss.SessionParentID == "" {
+				ss.SessionParentID = parentID
+			}
+		}
+	}
+
+	return ss, nil
+}
+
+// resolveOpencodeSessionInfo reads directory + parent_id from the OpenCode
+// SQLite DB with a tight 2s context bound. This blocks the interactive
+// SessionStart hook, so we'd rather fall back to empty defaults than
+// visibly stall opencode under DB contention.
+func resolveOpencodeSessionInfo(sessionID string) (cwd, parentID string, _ error) {
+	dbPath, err := OpenCodeDBPath()
+	if err != nil {
+		return "", "", fmt.Errorf("resolve db path: %w", err)
+	}
+	reader := NewOpenCodeDBReader(dbPath)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return reader.ReadSessionInfo(ctx, sessionID)
 }
 
 func (Opencode) WalkUpToRoot(sessionID string) (string, string, error) {
@@ -43,16 +92,11 @@ func (Opencode) WalkUpToRoot(sessionID string) (string, string, error) {
 
 // ShouldSpawnForInput refuses subagent (non-root) OpenCode sessions so only the
 // user-initiated root session spawns a daemon; CF-538 captures subagents as
-// sidechain files under the root. A session is a subagent when the plugin
-// forwarded a parent session id (surfaced via an optional SessionParentID()
-// accessor on the input — kept off the shared HookInput interface so Claude/
-// Codex inputs need not implement it). Inputs without the accessor (or with an
-// empty parent id) are treated as root.
-func (Opencode) ShouldSpawnForInput(in HookInput) bool {
-	if sp, ok := in.(interface{ SessionParentID() string }); ok && sp.SessionParentID() != "" {
-		return false
-	}
-	return true
+// sidechain files under the root. A session is a subagent when it has a parent
+// session id, forwarded by the plugin or resolved from the DB by
+// ParseSessionHook. An empty parent id means root.
+func (Opencode) ShouldSpawnForInput(in SessionStart) bool {
+	return in.SessionParentID == ""
 }
 
 func (p Opencode) InstallHooks() (string, error) {

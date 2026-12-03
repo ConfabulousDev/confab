@@ -31,21 +31,23 @@ func (Codex) CLIBinaryName() string { return "codex" }
 // pkg/hookconfig/codex.go for the hook tables it writes.
 func (Codex) SupportsCommitLinking() bool { return true }
 
-// ParseSessionHook reads a Codex SessionStart hook payload and returns
-// the provider-agnostic view.
-func (p Codex) ParseSessionHook(r io.Reader) (HookInput, error) {
+// ParseSessionHook reads a Codex SessionStart hook payload.
+// ReadSessionHookInput requires and validates transcript_path. The payload's
+// model is deliberately not mapped: the backend length-validates
+// metadata.model for any provider that sends it.
+func (p Codex) ParseSessionHook(r io.Reader) (SessionStart, error) {
 	in, err := p.ReadSessionHookInput(r)
 	if err != nil {
-		return nil, err
+		return SessionStart{}, err
 	}
-	return codexHookInputAdapter{inner: in}, nil
+	return SessionStart{ExternalID: in.SessionID, TranscriptPath: in.TranscriptPath, CWD: in.CWD}, nil
 }
 
 // ShouldSpawnForInput inspects the rollout file's session_meta to
 // decide whether the firing hook represents a user-initiated rollout
 // (true) or a subagent (false).
-func (p Codex) ShouldSpawnForInput(in HookInput) bool {
-	info, err := p.ReadSessionInfo(in.TranscriptPath())
+func (p Codex) ShouldSpawnForInput(in SessionStart) bool {
+	info, err := p.ReadSessionInfo(in.TranscriptPath)
 	if err != nil {
 		// Codex SessionStart can fire before the rollout exists (roughly
 		// 5-50ms on a fresh session). Missing files spawn optimistically;
@@ -54,7 +56,7 @@ func (p Codex) ShouldSpawnForInput(in HookInput) bool {
 		if os.IsNotExist(err) {
 			return true
 		}
-		logger.Warn("Codex ShouldSpawnForInput: failed to inspect rollout %s: %v", in.TranscriptPath(), err)
+		logger.Warn("Codex ShouldSpawnForInput: failed to inspect rollout %s: %v", in.TranscriptPath, err)
 		return false
 	}
 	return info.IsUserSession()

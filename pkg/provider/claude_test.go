@@ -186,15 +186,12 @@ func TestClaudeCodeWalkUpToRoot(t *testing.T) {
 }
 
 func TestClaudeCodeShouldSpawnForInput(t *testing.T) {
-	in := claudeHookInputAdapter{inner: &types.ClaudeHookInput{
-		SessionID:      "0199-some-session",
-		TranscriptPath: "/tmp/x.jsonl",
-	}}
+	in := SessionStart{ExternalID: "0199-some-session", TranscriptPath: "/tmp/x.jsonl"}
 	if !(ClaudeCode{}).ShouldSpawnForInput(in) {
 		t.Fatal("ShouldSpawnForInput must always return true for Claude Code")
 	}
-	// Even with a zero-value HookInput, Claude must allow spawn.
-	if !(ClaudeCode{}).ShouldSpawnForInput(claudeHookInputAdapter{inner: &types.ClaudeHookInput{}}) {
+	// Even with a zero-value SessionStart, Claude must allow spawn.
+	if !(ClaudeCode{}).ShouldSpawnForInput(SessionStart{}) {
 		t.Fatal("ShouldSpawnForInput must allow spawn even for empty inputs")
 	}
 }
@@ -210,27 +207,13 @@ func TestClaudeCodeParseSessionHook(t *testing.T) {
 	transcriptPath := filepath.Join(projectsDir, "demo", "session-abc.jsonl")
 	payload := `{"session_id":"session-abc","transcript_path":"` + transcriptPath + `","cwd":"/work/here","hook_event_name":"SessionStart"}`
 
-	in, err := (ClaudeCode{}).ParseSessionHook(strings.NewReader(payload))
+	got, err := (ClaudeCode{}).ParseSessionHook(strings.NewReader(payload))
 	if err != nil {
 		t.Fatalf("ParseSessionHook() error = %v", err)
 	}
-	if got := in.SessionID(); got != "session-abc" {
-		t.Errorf("SessionID() = %q", got)
-	}
-	if got := in.TranscriptPath(); got != transcriptPath {
-		t.Errorf("TranscriptPath() = %q", got)
-	}
-	if got := in.CWD(); got != "/work/here" {
-		t.Errorf("CWD() = %q", got)
-	}
-	if got := in.HookEventName(); got != "SessionStart" {
-		t.Errorf("HookEventName() = %q", got)
-	}
-
-	// Adapter type assertion confirms ParseSessionHook returned the
-	// expected wrapper.
-	if _, ok := in.(claudeHookInputAdapter); !ok {
-		t.Fatalf("ParseSessionHook returned %T, want claudeHookInputAdapter", in)
+	want := SessionStart{ExternalID: "session-abc", TranscriptPath: transcriptPath, CWD: "/work/here"}
+	if got != want {
+		t.Errorf("ParseSessionHook() = %+v, want %+v", got, want)
 	}
 }
 
@@ -244,6 +227,14 @@ func TestClaudeCodeParseSessionHookRejectsInvalid(t *testing.T) {
 	missing := `{"session_id":"abc"}`
 	if _, err := (ClaudeCode{}).ParseSessionHook(strings.NewReader(missing)); err == nil {
 		t.Fatal("ParseSessionHook must reject input missing transcript_path")
+	}
+
+	// A transcript_path outside the Claude projects dir is rejected at parse
+	// time (the file-based postcondition: a usable path or an error).
+	t.Setenv(ClaudeStateDirEnv, t.TempDir())
+	outside := `{"session_id":"abc","transcript_path":"/etc/passwd"}`
+	if _, err := (ClaudeCode{}).ParseSessionHook(strings.NewReader(outside)); err == nil {
+		t.Fatal("ParseSessionHook must reject a transcript_path outside the projects dir")
 	}
 }
 

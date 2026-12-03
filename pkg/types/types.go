@@ -45,7 +45,6 @@ type ClaudeHookInput struct {
 	PermissionMode string `json:"permission_mode"`
 	HookEventName  string `json:"hook_event_name"`
 	Reason         string `json:"reason"`
-	ParentPID      int    `json:"parent_pid,omitempty"` // Claude Code process ID (set by confab, not Claude Code)
 
 	// UserPromptSubmit-specific fields
 	Prompt string `json:"prompt,omitempty"`
@@ -71,7 +70,6 @@ type CodexHookInput struct {
 	Model          string `json:"model,omitempty"`
 	Source         string `json:"source,omitempty"`
 	TurnID         string `json:"turn_id,omitempty"`
-	ParentPID      int    `json:"parent_pid,omitempty"` // Codex process ID (set by confab, not Codex)
 
 	// PreToolUse/PostToolUse-specific fields. Codex normalizes its shell
 	// tool's tool_name to "Bash" in hook stdin (HookToolName::bash() in
@@ -165,8 +163,6 @@ type CursorHookInput struct {
 	FinalStatus  string `json:"final_status,omitempty"`
 	ErrorMessage string `json:"error_message,omitempty"` // present when reason=error
 	DurationMS   int64  `json:"duration_ms,omitempty"`
-
-	ParentPID int `json:"parent_pid,omitempty"` // Cursor process ID (set by confab, not Cursor)
 }
 
 // ReadHookInput reads and parses hook input JSON of type T from r, then

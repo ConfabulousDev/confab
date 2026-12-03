@@ -17,67 +17,38 @@ import (
 var spawnDaemonFunc = spawnDaemonImpl
 
 // daemonLaunchInput is the canonical wire format passed from a hook
-// handler to a freshly-spawned daemon process. It is also the mutable
-// spawn-side representation that hooks may mutate (e.g., after
-// WalkUpToRoot resolves a Codex subagent to its root).
+// handler to a freshly-spawned daemon process (marshalled as the
+// --bg-daemon argument). It is also the mutable spawn-side representation
+// that hooks may mutate (e.g., after WalkUpToRoot resolves a Codex subagent
+// to its root).
 //
-// For OpenCode, TranscriptPath is empty: the daemon's collector reads
-// from OpenCode's local SQLite DB and materializes the transcript file
-// itself, so no per-session URL or path is passed at spawn time.
+// The embedded provider.SessionStart is untagged, so its tagged fields are
+// promoted into the same flat JSON object as before kata sw2j. The key names
+// and omitempty behaviour are a cross-binary contract (an old hook can spawn
+// a new daemon after an auto-update); spawn_wire_test.go pins them.
 type daemonLaunchInput struct {
-	Provider       string `json:"provider"`
-	ExternalID     string `json:"external_id"`
-	TranscriptPath string `json:"transcript_path"`
-	CWD            string `json:"cwd"`
-	ParentPID      int    `json:"parent_pid,omitempty"`
-	// SessionParentID is the provider session's parent session id (OpenCode
-	// subagents only). Read by Opencode.ShouldSpawnForInput via the
-	// SessionParentID() accessor to suppress daemons for non-root sessions.
-	// Distinct from ParentPID (an OS process id).
-	SessionParentID string `json:"session_parent_id,omitempty"`
+	Provider string `json:"provider"`
+	provider.SessionStart
 	// ConfigDir is the canonical provider config dir this session belongs to,
 	// used to resolve the per-(provider, dir) backend binding (kata hpec).
 	// Empty means the default binding (top-level config) — set empty by the
 	// no-bindings short-circuit and by providers/sessions with no custom dir.
+	// buildStandardLaunchArgs sets it after the walk-up (configDirForHook).
 	ConfigDir string `json:"config_dir,omitempty"`
-	// Model is the session-constant LLM model name (Cursor only; from the
-	// sessionStart hook payload). The daemon forwards it to the sync engine,
-	// which stamps it onto transcript chunk metadata (spm9). Empty for other
-	// providers, whose JSONL carries the model inline.
-	Model string `json:"model,omitempty"`
 }
-
-// launchAsHookInput satisfies provider.HookInput for the sole purpose
-// of calling p.ShouldSpawnForInput inside maybeSpawnDaemon. HookEventName
-// is intentionally empty (spawn-side code doesn't need it; the gate
-// only inspects TranscriptPath in practice).
-type launchAsHookInput struct{ l *daemonLaunchInput }
-
-func (a launchAsHookInput) SessionID() string      { return a.l.ExternalID }
-func (a launchAsHookInput) TranscriptPath() string { return a.l.TranscriptPath }
-func (a launchAsHookInput) CWD() string            { return a.l.CWD }
-func (a launchAsHookInput) HookEventName() string  { return "" }
-func (a launchAsHookInput) ParentPID() int         { return a.l.ParentPID }
-
-// SessionParentID exposes the provider session's parent session id so
-// Opencode.ShouldSpawnForInput can refuse non-root sessions. Accessed via an
-// interface type-assert, keeping the shared provider.HookInput surface minimal.
-func (a launchAsHookInput) SessionParentID() string { return a.l.SessionParentID }
 
 // maybeSpawnDaemon checks whether a daemon should be spawned for the
 // (provider, session) pair. Returns true if a fresh daemon was spawned;
 // false if one was already running or the provider gate refused. The
-// caller pre-fills launch with parsed hook fields and any WalkUpToRoot
-// rewrites; this function sets ParentPID + Provider before spawn.
+// caller pre-fills launch from ParseSessionHook plus any WalkUpToRoot
+// rewrites, so the gate sees the root session; this function sets
+// ParentPID + Provider before spawn.
 //
 // For OpenCode, TranscriptPath is empty at spawn time — the daemon
 // resolves the SQLite DB path internally and materializes the transcript.
+// The file-based providers' ParseSessionHook guarantees a validated path.
 func maybeSpawnDaemon(p provider.Provider, launch *daemonLaunchInput) (bool, error) {
-	if launch.TranscriptPath == "" && p.Name() != provider.NameOpencode {
-		return false, fmt.Errorf("transcript_path is required to spawn daemon")
-	}
-
-	if !p.ShouldSpawnForInput(launchAsHookInput{launch}) {
+	if !p.ShouldSpawnForInput(launch.SessionStart) {
 		logger.Info("Skipping %s daemon: provider gate refused (session_id=%s)",
 			p.Name(), launch.ExternalID)
 		return false, nil
