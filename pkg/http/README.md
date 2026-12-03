@@ -1,6 +1,6 @@
 # pkg/http
 
-HTTP client with zstd compression, TLS enforcement, retry logic, and typed errors.
+HTTP client with zstd compression, proxy support, retry logic, and typed errors.
 
 ## Files
 
@@ -15,7 +15,7 @@ client := http.NewClient(cfg, timeout)
 err := client.Post("/api/v1/sync/chunk", reqBody, &respBody)
 ```
 
-- **`NewClient(cfg, timeout)`** — Creates client with zstd encoder, TLS config, and timeout.
+- **`NewClient(cfg, timeout)`** — Creates client with zstd encoder and timeout, on `net/http`'s shared `DefaultTransport`.
 - **`DoJSON(method, path, reqBody, respBody)`** — Core method: marshals JSON, optionally compresses, sends request, handles retries/errors, unmarshals response.
 - **`Get` / `Post` / `Patch`** — Convenience wrappers around `DoJSON`.
 - **`GetRawToWriter(path, w)`** — Streaming GET that writes the raw response body to `w`. Used by `confab session download` for large transcript files. Body is streamed (never buffered) and capped at `maxStreamSize` (1GiB): a body over the cap is an error, never a silent truncation (kata wvn0). On any error the destination may be left partially populated, so callers should treat the output as incomplete on error.
@@ -42,7 +42,12 @@ Callers use `errors.Is(err, http.ErrUnauthorized)` to handle specific cases.
 
 **Bounded response reading.** Response bodies are read with `io.LimitReader` capped at `maxResponseSize` (32MB) to prevent memory exhaustion from malicious or malformed responses. `GetRawToWriter` streams instead of buffering, so it uses the larger `maxStreamSize` (1GiB) and errors, rather than truncating, past it. Error messages include response body truncated to 256 bytes via `truncateBody()` to avoid log flooding.
 
-**Localhost TLS exemption.** Non-localhost URLs enforce TLS 1.2+. Localhost is exempt for local development. This is checked by hostname, not scheme.
+**Shared `http.DefaultTransport`.** `NewClient` leaves `Transport` nil, so every `Client` uses `net/http`'s `DefaultTransport` (kata avac). That gives backend calls (sync, list, retro, download, commit/PR linking, `confab login` key validation) the same behaviour as the rest of the CLI:
+- `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` are honoured. A user whose proxy can't reach the backend sets `NO_PROXY=<backend host>` to go direct. Loopback hosts are never proxied.
+- Dial (30s) and TLS-handshake (10s) timeouts, idle-connection limits, and HTTP/2.
+- One connection pool per process, so the daemon's Client rebuild after each auth failure doesn't strand idle connections.
+
+The TLS 1.2 floor comes from Go's client default: with `MinVersion` unset, `crypto/tls` refuses anything older, and the GODEBUG that could revert this is removed in the go.mod toolchain (1.27). Plain `http://` backend URLs are allowed (local development).
 
 **Never log payloads.** `DoJSON` logs payload byte counts but never the content. Payloads contain transcript data which may include sensitive information even after redaction.
 
@@ -55,7 +60,7 @@ Callers use `errors.Is(err, http.ErrUnauthorized)` to handle specific cases.
 ## Invariants
 
 - `SetUserAgent()` must be called once at startup before any HTTP requests.
-- TLS 1.2+ is enforced for all non-localhost connections — do not weaken this.
+- `NewClient` must leave `Transport` nil: a hand-built `http.Transport` silently drops proxy support, timeouts and HTTP/2. Guarded by `TestNewClient_UsesDefaultTransportForEveryBackend`.
 - Payloads must never be logged (privacy).
 - Retry logic must only apply to 429 responses.
 - Response bodies must always be read with a size limit (`maxResponseSize`, or `maxStreamSize` for streams) — never use unbounded `io.ReadAll` on HTTP responses. Hitting a limit must surface as an error where the caller would otherwise accept truncated data.

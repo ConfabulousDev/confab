@@ -2,7 +2,6 @@ package http
 
 import (
 	"bytes"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"net/http"
 	"runtime"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/ConfabulousDev/confab/pkg/config"
@@ -114,40 +112,17 @@ func NewClient(cfg *config.UploadConfig, timeout time.Duration) (*Client, error)
 		return nil, fmt.Errorf("failed to create zstd encoder: %w", err)
 	}
 
-	// Configure transport with TLS minimum version for non-localhost URLs.
-	//
-	// Security note: For localhost URLs (http://localhost, http://127.0.0.1,
-	// http://[::1]), we use the default transport without TLS enforcement.
-	// This is intentional for local development where developers run a local
-	// backend server. Production traffic always goes through HTTPS with TLS 1.2+.
-	// Localhost connections stay on the local machine and don't traverse networks.
-	var transport http.RoundTripper
-	if !isLocalhost(cfg.BackendURL) {
-		transport = &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS12,
-			},
-		}
-	} else {
-		logger.Debug("Using localhost backend URL - TLS not enforced")
-	}
-
+	// Transport is left nil so every Client shares http.DefaultTransport: it
+	// honours HTTPS_PROXY/HTTP_PROXY/NO_PROXY, sets dial and TLS-handshake
+	// timeouts, negotiates HTTP/2 and keeps one connection pool for the
+	// process (the daemon rebuilds its Client after each auth failure). The
+	// TLS 1.2 floor is Go's client default and cannot be lowered on the
+	// go.mod toolchain.
 	return &Client{
-		cfg: cfg,
-		httpClient: &http.Client{
-			Timeout:   timeout,
-			Transport: transport,
-		},
-		encoder: encoder,
+		cfg:        cfg,
+		httpClient: &http.Client{Timeout: timeout},
+		encoder:    encoder,
 	}, nil
-}
-
-// isLocalhost checks if the URL points to localhost.
-// Used to determine if TLS enforcement should be skipped for local development.
-func isLocalhost(url string) bool {
-	return strings.HasPrefix(url, "http://localhost") ||
-		strings.HasPrefix(url, "http://127.0.0.1") ||
-		strings.HasPrefix(url, "http://[::1]")
 }
 
 // DoJSON performs an HTTP request with JSON body and parses JSON response

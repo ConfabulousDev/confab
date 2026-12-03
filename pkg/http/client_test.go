@@ -563,3 +563,44 @@ func TestClient_GetRawToWriter_ErrorsOverStreamCap(t *testing.T) {
 		})
 	}
 }
+
+// TestNewClient_UsesDefaultTransportForEveryBackend pins avac: NewClient must
+// not install its own Transport. A bare http.Transport drops what
+// http.DefaultTransport provides (HTTPS_PROXY/NO_PROXY, dial and TLS-handshake
+// timeouts, HTTP/2, idle-connection limits) and gives every Client its own
+// connection pool. A nil Transport means net/http uses DefaultTransport.
+func TestNewClient_UsesDefaultTransportForEveryBackend(t *testing.T) {
+	urls := []string{
+		"https://confab.example.test",
+		"http://confab.example.test",
+		"https://localhost:8443",
+		"http://localhost:8080",
+		"http://127.0.0.1:8080",
+		"http://[::1]:8080",
+		"",
+	}
+	for _, u := range urls {
+		t.Run(u, func(t *testing.T) {
+			c, err := NewClient(&config.UploadConfig{BackendURL: u, APIKey: "k"}, 0)
+			if err != nil {
+				t.Fatalf("NewClient(%q): %v", u, err)
+			}
+			if c.httpClient.Transport != nil {
+				t.Errorf("NewClient(%q) must leave Transport nil so http.DefaultTransport (proxy, timeouts, HTTP/2, shared pool) is used; got %T", u, c.httpClient.Transport)
+			}
+		})
+	}
+
+	// The shared transport we rely on must honour the proxy environment and
+	// attempt HTTP/2; guard against something replacing DefaultTransport.
+	dt, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		t.Fatalf("http.DefaultTransport is %T, want *http.Transport", http.DefaultTransport)
+	}
+	if dt.Proxy == nil {
+		t.Error("http.DefaultTransport must honour HTTPS_PROXY/NO_PROXY (Proxy is nil)")
+	}
+	if !dt.ForceAttemptHTTP2 {
+		t.Error("http.DefaultTransport must attempt HTTP/2")
+	}
+}
