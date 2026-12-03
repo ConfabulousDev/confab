@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/ConfabulousDev/confab/pkg/opencodetest"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/ConfabulousDev/confab/pkg/sync"
@@ -242,6 +243,72 @@ func TestDaemonOpenCodeChildSidechainSync(t *testing.T) {
 			seen = append(seen, c.FileName)
 		}
 		t.Errorf("no chunk uploaded for %q; saw: %v", wantChildName, seen)
+	}
+}
+
+// TestDaemonOpenCodeChildRegisteredOnlyOnceMaterialized asserts that a child
+// whose only message is still streaming is not tracked for upload until its
+// materialized file exists (kata azde). Before that, sync cycles must neither
+// upload it nor log a chunk-read error; once the message settles, the child
+// uploads on a later cycle.
+func TestDaemonOpenCodeChildRegisteredOnlyOnceMaterialized(t *testing.T) {
+	const rootID = "ses_root_azde"
+	const childID = "ses_child_azde"
+	logDir := logger.SetupForTesting(t)
+	mock := newMockBackend(t)
+	mock.caps = &sync.Capabilities{OpencodeSubagents: true}
+	backend := httptest.NewServer(mock)
+	defer backend.Close()
+
+	db := opencodetest.NewDB(t)
+	db.AddSession(rootID, "").AddSession(childID, rootID)
+	db.AddMessage(rootID, "msg_001_root_u", opencodetest.UserTextMessage("hi"))
+	db.AddPart("msg_001_root_u", "prt_root_u", opencodetest.TextPart("hi"))
+	db.AddMessage(childID, "msg_001_child_a", opencodetest.AssistantMessageStreaming())
+	db.AddPart("msg_001_child_a", "prt_child_a", opencodetest.TextPart("..."))
+	t.Setenv(provider.OpenCodeDBEnv, db.Path())
+
+	tmpDir, _ := setupTestEnv(t, backend.URL)
+	childPath := filepath.Join(tmpDir, ".confab", "opencode", rootID, "children", childID, "messages.jsonl")
+	childName := "opencode/" + childID + "/messages.jsonl"
+	readErrors := func() int {
+		data, _ := os.ReadFile(filepath.Join(logDir, "confab.log"))
+		return strings.Count(string(data), "Failed to read chunk")
+	}
+
+	stop := startOpenCodeDaemon(t, rootID)
+	// The root's upload proves a discovery pass ran. The sleep adds several
+	// more 50ms cycles; it can only weaken the absence checks, never fail them.
+	waitFor(t, func() bool { return mock.chunksForFile("messages.jsonl") > 0 }, "expected the root upload")
+	time.Sleep(250 * time.Millisecond)
+
+	if _, err := os.Stat(childPath); !os.IsNotExist(err) {
+		t.Fatalf("child with no complete message must not be materialized, stat err = %v", err)
+	}
+	if n := mock.chunksForFile(childName); n != 0 {
+		t.Errorf("child with no complete message must not upload, got %d chunks", n)
+	}
+	if n := readErrors(); n != 0 {
+		t.Errorf("unmaterialized child must not cause chunk-read errors, logged %d", n)
+	}
+
+	// The streaming message settles: the child's file appears and a later
+	// cycle registers and uploads it.
+	asst := opencodetest.AssistantMessageFinished("stop")
+	asst["modelID"] = "claude-x"
+	asst["providerID"] = "anthropic"
+	db.UpdateMessage("msg_001_child_a", asst)
+	waitFor(t, func() bool { return uploadedLines(mock, childName) >= 1 },
+		"expected the child to upload once its message settled")
+	stop()
+
+	for _, c := range mock.getChunkRequests() {
+		if c.FileName == childName && c.FileType != "agent" {
+			t.Errorf("child chunk file_type = %q, want \"agent\"", c.FileType)
+		}
+	}
+	if n := readErrors(); n != 0 {
+		t.Errorf("child must not cause chunk-read errors, logged %d", n)
 	}
 }
 

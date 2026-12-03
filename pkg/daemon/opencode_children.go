@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"os"
 	"time"
 
 	"github.com/ConfabulousDev/confab/pkg/logger"
@@ -65,15 +66,22 @@ func (r *opencodeRegistrar) IsTracked(fileName string) bool {
 func (r *opencodeRegistrar) RegisterCodexRollout(string, string, bool, provider.CodexRolloutMetadata) {
 }
 
-// RegisterOpencodeChild registers the child file (path-encoded backend
-// file_name = "opencode/<childID>/messages.jsonl", file_type = "agent")
-// AND ensures a collector goroutine is running for it (CF-538).
+// RegisterOpencodeChild ensures a collector goroutine is running for the
+// child (CF-538) and, once the collector has materialized the child's file,
+// registers it (path-encoded backend file_name =
+// "opencode/<childID>/messages.jsonl", file_type = "agent").
+//
+// The collector writes the file only when the child's first complete
+// message lands, so until then registration is skipped silently (kata
+// azde): tracking a missing file would fail every sync cycle's read.
+// Discovery runs every cycle, so the child is registered on the first
+// cycle after its file appears.
 //
 // Idempotent on all three layers: capability check is constant-time
-// against the engine's cache, RegisterSidechainFile returns false (and
-// preserves the sync position) when the name is already tracked, and
-// startChildCollector is a no-op if a goroutine is already running for
-// the child id.
+// against the engine's cache, startChildCollector is a no-op if a
+// goroutine is already running for the child id, and
+// RegisterSidechainFile returns false (and preserves the sync position)
+// when the name is already tracked.
 //
 // When the capability flag is off, both register and spawn no-op silently
 // — the engine has already logged the capability state once via
@@ -82,9 +90,12 @@ func (r *opencodeRegistrar) RegisterOpencodeChild(childID, localPath string) {
 	if !r.engine.OpencodeChildFilesAllowed() {
 		return
 	}
+	r.daemon.startChildCollector(childID, localPath)
+	if _, err := os.Stat(localPath); err != nil {
+		return
+	}
 	name := provider.OpencodeChildBackendName(childID)
 	r.tracker.RegisterSidechainFile(localPath, name, "agent")
-	r.daemon.startChildCollector(childID, localPath)
 }
 
 // startChildCollector spawns a per-child OpenCode collector goroutine.

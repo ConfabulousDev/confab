@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"github.com/ConfabulousDev/confab/pkg/logger"
@@ -51,6 +52,8 @@ func (r *opencodeOfflineRegistrar) RegisterCodexRollout(string, string, bool, pr
 // the daemon's child-collector spawn. Gated on the backend advertising
 // opencode_subagents (same capability the daemon honors); when off, the
 // child is silently skipped so an old backend never receives unsupported files.
+// A child with no complete message materializes no file and is skipped too
+// (kata azde), the same rule the daemon's registrar follows.
 func (r *opencodeOfflineRegistrar) RegisterOpencodeChild(childID, localPath string) {
 	if !r.engine.OpencodeChildFilesAllowed() {
 		return
@@ -59,6 +62,9 @@ func (r *opencodeOfflineRegistrar) RegisterOpencodeChild(childID, localPath stri
 	defer cancel()
 	if _, err := provider.MaterializeOpenCodeSession(ctx, r.source, childID, localPath, 0); err != nil {
 		logger.Warn("opencode save: materialize child %s failed: %v", childID, err)
+		return
+	}
+	if _, err := os.Stat(localPath); err != nil {
 		return
 	}
 	name := provider.OpencodeChildBackendName(childID)

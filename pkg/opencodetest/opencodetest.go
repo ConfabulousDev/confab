@@ -185,6 +185,27 @@ func (b *Builder) AddMessage(sessionID, msgID string, data map[string]any) *Buil
 	return b
 }
 
+// UpdateMessage replaces an existing message row's data, the way OpenCode
+// rewrites a streaming assistant message in place once it settles. data
+// follows the same shape rules as AddMessage.
+func (b *Builder) UpdateMessage(msgID string, data map[string]any) *Builder {
+	b.t.Helper()
+	delete(data, "id")
+	delete(data, "sessionID")
+	raw, err := json.Marshal(data)
+	if err != nil {
+		b.t.Fatalf("opencodetest: marshal UpdateMessage data: %v", err)
+	}
+	res, err := b.db.Exec(`UPDATE message SET data = ? WHERE id = ?`, string(raw), msgID)
+	if err != nil {
+		b.t.Fatalf("opencodetest: UpdateMessage(%q): %v", msgID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		b.t.Fatalf("opencodetest: UpdateMessage(%q): message not found", msgID)
+	}
+	return b
+}
+
 // AddPart inserts a part row under a message. data is the part envelope
 // minus id/sessionID/messageID — the reader reconstructs those from
 // columns. The session_id column is denormalized (matches production); it
