@@ -17,7 +17,7 @@ Before CF-396 (Phase 2), hook install logic lived in `pkg/config` (Claude side) 
 | File | Role |
 |------|------|
 | `claude.go` | Claude Code hook install/uninstall: sync (`SessionStart`/`SessionEnd`), `PreToolUse`, `PostToolUse`, `UserPromptSubmit`. Each `Install*`/`Uninstall*`/`Is*Installed` function takes an explicit `settingsPath` (the provider passes `p.SettingsPath()`) and edits it via `config.AtomicUpdateSettingsAt` / `config.ReadSettingsAt` — so hooks install into a non-default config dir (kata hpec) without env mutation. |
-| `codex.go` | Codex public API (`InstallCodexHooks`, `UninstallCodexHooks`, `RefreshCodexHooks`, `CodexHooksOutdated`, `IsCodexHooksInstalled`), the `BinaryPath` seam, and `codexHooksTOML` — the single source of the hook groups and trust hashes that get written to `~/.codex/config.toml`. |
+| `codex.go` | Codex public API (`InstallCodexHooks`, `UninstallCodexHooks`, `RefreshCodexHooks`, `CodexHooksOutdated`, `IsCodexHooksInstalled`), the `BinaryPath` seam (shared with `claude.go`), and `codexHooksTOML` — the single source of the hook groups and trust hashes that get written to `~/.codex/config.toml`. |
 | `codex_edit_parse.go` | Parses `config.toml` twice: semantically (`toml.Unmarshal`) and into byte spans of its top-level expressions (go-toml `unstable.Parser`). Locates the `[[hooks.<Event>]]` groups and `[[hooks.<Event>.hooks]]` handlers and marks which handlers are confab's. |
 | `codex_edit.go` | The pure text transform (`transformCodexConfig`) behind install, refresh and uninstall: plans edits to confab's own tables, applies them, and leaves every other byte as it was. |
 | `codex_edit_write.go` | The pre-write verification (`verifyCodexEdit`) and the file-level write path (`codexEditor.apply`): read, transform, verify, re-read, backup, atomic write. Also `codexHooksOutdated`. |
@@ -30,8 +30,8 @@ Before CF-396 (Phase 2), hook install logic lived in `pkg/config` (Claude side) 
 | Function | Purpose |
 |---|---|
 | `InstallSyncHooks(settingsPath string) error` | Install `SessionStart` (spawn daemon) + `SessionEnd` (signal shutdown) in `settings.json`. The command strings carry an explicit `--provider claude-code` (kata m9mb), matching codex/cursor. |
-| `UninstallSyncHooks(settingsPath string) error` | Remove the two sync hooks. The matcher uses `Contains "hook session-start"/"session-end"`, so it removes both the `--provider claude-code` shape and old no-flag installs. |
-| `IsSyncHooksInstalled(settingsPath string) (bool, error)` | True iff both sync hooks are present. |
+| `UninstallSyncHooks(settingsPath string) error` | Remove the `SessionStart`/`SessionEnd` hooks Confabulous Code owns (`ownsClaudeSyncHook`, the same rule as Codex): a command hook whose binary's basename is `confab` (`isConfabCommand`), or whose command is exactly one this binary writes, with or without `--provider claude-code` (so a build with another name removes its own hooks). That covers the current shape, old no-flag installs and legacy `confab sync start/stop`. A user hook that only looks similar (`mytool sync start`, `othertool hook session-start`) is kept (kata 2jw9). Errors if `BinaryPath` fails. |
+| `IsSyncHooksInstalled(settingsPath string) (bool, error)` | True iff both confab `hook session-start` and `hook session-end` hooks are present. Legacy `confab sync start/stop` hooks do not count, so `confab setup` reinstalls, and `installHook` replaces them in place in their `"*"` entry. |
 | `InstallPreToolUseHooks(settingsPath string) error` | Install bash + GitHub MCP `PreToolUse` interceptors for git commit / PR tracking. |
 | `UninstallPreToolUseHooks(settingsPath string) error` / `IsPreToolUseHooksInstalled(settingsPath string) (bool, error)` | symmetric |
 | `InstallPostToolUseHooks` / `Uninstall…` / `Is…Installed` | `PostToolUse` interceptors. |
@@ -48,7 +48,7 @@ Before CF-396 (Phase 2), hook install logic lived in `pkg/config` (Claude side) 
 | `RefreshCodexHooks(configPath string) (string, error)` | Brings an installed but outdated hook set up to date in place. Unlike install it leaves an explicit `[features] hooks = false` (and prints a notice) and keeps the extra keys Codex stores in confab's trust-state tables (`enabled`, `trusted_content_hash`), updating only `trusted_hash`. Used by `confab setup`. |
 | `CodexHooksOutdated(configPath string) (bool, error)` | True when `IsCodexHooksInstalled` is true **and** a refresh would change the file. That is the whole definition: it covers the matcher, status message, trusted hash, trust key, binary path, leftover marker comments and duplicate groups, and it makes refresh idempotent by construction. Never writes. |
 | `IsCodexHooksInstalled(configPath string) (bool, error)` | True only when all three Confabulous Code hook events (SessionStart, PreToolUse, PostToolUse) carry a confab command. Stale single-event installs (pre-CF-492) read as "not installed" so `confab setup` installs the missing events and transparently upgrades. |
-| `BinaryPath` (variable) | Resolves the binary path written into hook commands (`config.GetBinaryPath`). A variable so tests in this package, `pkg/provider` and `cmd` can pin a path named `confab`; test binaries have another name, which `IsCodexHooksInstalled` does not recognise. |
+| `BinaryPath` (variable) | Resolves the binary path written into Claude and Codex hook commands (`config.GetBinaryPath`). A variable so tests in this package, `pkg/provider` and `cmd` can pin a path named `confab`; test binaries have another name, which the `Is*Installed` checks do not recognise. |
 
 Three hook events are installed:
 
@@ -106,7 +106,7 @@ Cursor's `hooks.json` is plain JSON (`{"version":1,"hooks":{"<event>":[{"command
 
 ## Dependencies
 
-- `pkg/config` — for `ClaudeSettings`, `AtomicUpdateSettings`, `GetBinaryPath`, tool-name constants. Codex and Cursor sides use `config.GetBinaryPath` only.
+- `pkg/config` — for `ClaudeSettings`, `AtomicUpdateSettings`, `GetBinaryPath` (Claude and Codex resolve it through `BinaryPath`, Cursor directly), tool-name constants. The Codex and Cursor sides use nothing else from it.
 - `pkg/logger` — Claude side logs install/uninstall events.
 - `github.com/pelletier/go-toml/v2` — Codex TOML parsing; its `unstable` package provides the byte spans the Codex editor works on.
 

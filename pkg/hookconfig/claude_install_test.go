@@ -792,18 +792,17 @@ func hasSyncHooks(settings *config.ClaudeSettings) bool {
 
 // TestInstallHooks_WritesExactBinaryPath round-trips every public
 // InstallXxxHooks function and verifies the resulting hook command
-// equals exactly `<binaryPath> hook <event-name>`. Existing tests use
+// equals exactly `<BinaryPath> hook <event-name>`. Existing tests use
 // substring checks ("hook session-start"), which would pass if the
 // command silently dropped the binary path or appended garbage. This
-// pins the full command shape.
+// pins the full command shape, and that every installer resolves the
+// binary through the BinaryPath seam.
 func TestInstallHooks_WritesExactBinaryPath(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv(config.ClaudeStateDirEnv, tmpDir)
 
-	binPath, err := config.GetBinaryPath()
-	if err != nil {
-		t.Fatalf("GetBinaryPath: %v", err)
-	}
+	const binPath = "/opt/pinned/confab"
+	pinBinaryPath(t, binPath)
 
 	type installCase struct {
 		name      string
@@ -988,6 +987,7 @@ func TestIsHookInstalledCheckers(t *testing.T) {
 	}
 }
 func TestUninstallSyncHooks(t *testing.T) {
+	pinBinaryPath(t, "/usr/local/bin/confab")
 	// Create temp directory for test
 	tmpDir := t.TempDir()
 
@@ -1202,6 +1202,7 @@ func TestUninstallHooks_CleansUpEmptySections(t *testing.T) {
 	// This test ensures that when all hooks are removed from an event,
 	// the event key is removed entirely (not left as null or empty array).
 	// Additionally, if all events are removed, the "hooks" key should be removed.
+	pinBinaryPath(t, "/usr/local/bin/confab")
 
 	tmpDir := t.TempDir()
 

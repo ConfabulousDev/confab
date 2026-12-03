@@ -88,6 +88,7 @@ func TestInstallUserPromptSubmitHookWritesSettings(t *testing.T) {
 }
 
 func TestUninstallSyncHooksRemovesEntries(t *testing.T) {
+	pinBinaryPath(t, "/usr/local/bin/confab")
 	tmpDir := t.TempDir()
 	t.Setenv(claudeStateDirEnv, tmpDir)
 

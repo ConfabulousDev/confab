@@ -177,27 +177,43 @@ func hasHookWithCommand(settings *config.ClaudeSettings, eventName, cmdSubstring
 	})
 }
 
+// claudeProviderFlag is appended to the installed session-start/session-end
+// commands (m9mb), like codex/cursor already do. The literal mirrors
+// pkg/hookconfig/codex.go's `--provider codex` (a constant would require
+// importing pkg/provider, which imports this package — an import cycle).
+const claudeProviderFlag = " --provider claude-code"
+
+// ownsClaudeSyncHook returns the ownership rule for the sync hook bundle: a
+// command hook whose binary is named confab (isConfabCommand), or whose
+// command is exactly one binPath writes, with or without the provider flag
+// (pre-m9mb installs had none). The second clause lets a binary with another
+// name (a dev build) remove its own hooks. Mirrors codexCanonical.owns.
+func ownsClaudeSyncHook(binPath string) func(map[string]any) bool {
+	written := map[string]bool{}
+	for _, sub := range []string{"hook session-start", "hook session-end"} {
+		written[binPath+" "+sub] = true
+		written[binPath+" "+sub+claudeProviderFlag] = true
+	}
+	return func(hook map[string]any) bool {
+		cmd, _ := hook["command"].(string)
+		return hook["type"] == "command" && (isConfabCommand(cmd) || written[cmd])
+	}
+}
+
 // InstallSyncHooks installs SessionStart + SessionEnd hooks for the
 // incremental sync daemon.
 func InstallSyncHooks(settingsPath string) error {
-	binaryPath, err := config.GetBinaryPath()
+	binaryPath, err := BinaryPath()
 	if err != nil {
 		return fmt.Errorf("failed to get binary path: %w", err)
 	}
-	// Installed strings carry an explicit `--provider claude-code` (m9mb), like
-	// codex/cursor already do. The idempotency/uninstall matchers below use
-	// Contains "hook session-start"/"session-end", so they still match both this
-	// new shape and old no-flag installs.
-	// The provider literal mirrors pkg/hookconfig/codex.go's `--provider codex`
-	// (a constant would require importing pkg/provider, which imports this
-	// package — an import cycle).
 	sessionStartHook := map[string]any{
 		"type":    "command",
-		"command": fmt.Sprintf("%s hook session-start --provider claude-code", binaryPath),
+		"command": binaryPath + " hook session-start" + claudeProviderFlag,
 	}
 	sessionEndHook := map[string]any{
 		"type":    "command",
-		"command": fmt.Sprintf("%s hook session-end --provider claude-code", binaryPath),
+		"command": binaryPath + " hook session-end" + claudeProviderFlag,
 	}
 	return config.AtomicUpdateSettingsAt(settingsPath, func(settings *config.ClaudeSettings) error {
 		if err := installHook(settings, sessionStartHook, "SessionStart", "*", true); err != nil {
@@ -207,44 +223,39 @@ func InstallSyncHooks(settingsPath string) error {
 	})
 }
 
-// UninstallSyncHooks removes the sync daemon hooks. Handles both old
-// ("sync start/stop") and new ("hook session-start/end") patterns.
+// UninstallSyncHooks removes the sync daemon hooks Confabulous Code owns
+// (see ownsClaudeSyncHook), including legacy "confab sync start/stop" ones.
+// User hooks that merely look similar (`mytool sync start`) are kept.
 func UninstallSyncHooks(settingsPath string) error {
+	binaryPath, err := BinaryPath()
+	if err != nil {
+		return fmt.Errorf("failed to get binary path: %w", err)
+	}
+	owned := ownsClaudeSyncHook(binaryPath)
 	return config.AtomicUpdateSettingsAt(settingsPath, func(settings *config.ClaudeSettings) error {
-		isSyncHook := func(hook map[string]any) bool {
-			cmd, _ := hook["command"].(string)
-			return hook["type"] == "command" &&
-				(isConfabCommand(cmd) ||
-					strings.Contains(cmd, "sync start") ||
-					strings.Contains(cmd, "sync stop") ||
-					strings.Contains(cmd, "hook session-start") ||
-					strings.Contains(cmd, "hook session-end"))
-		}
-		if err := removeHooksFromEvent(settings, "SessionStart", isSyncHook); err != nil {
+		if err := removeHooksFromEvent(settings, "SessionStart", owned); err != nil {
 			return err
 		}
-		return removeHooksFromEvent(settings, "SessionEnd", isSyncHook)
+		return removeHooksFromEvent(settings, "SessionEnd", owned)
 	})
 }
 
-// IsSyncHooksInstalled checks whether sync daemon hooks are installed.
-// Recognizes both old ("sync start/stop") and new ("hook session-start/end").
+// IsSyncHooksInstalled checks whether the current ("hook session-start/end")
+// sync daemon hooks are installed. Legacy "confab sync start/stop" hooks do
+// not count, so `confab setup` upgrades them.
 func IsSyncHooksInstalled(settingsPath string) (bool, error) {
 	settings, err := config.ReadSettingsAt(settingsPath)
 	if err != nil {
 		return false, fmt.Errorf("failed to read settings: %w", err)
 	}
-	hasStart := hasHookWithCommand(settings, "SessionStart", "sync start") ||
-		hasHookWithCommand(settings, "SessionStart", "hook session-start")
-	hasEnd := hasHookWithCommand(settings, "SessionEnd", "sync stop") ||
-		hasHookWithCommand(settings, "SessionEnd", "hook session-end")
-	return hasStart && hasEnd, nil
+	return hasHookWithCommand(settings, "SessionStart", "hook session-start") &&
+		hasHookWithCommand(settings, "SessionEnd", "hook session-end"), nil
 }
 
 // InstallPreToolUseHooks installs the PreToolUse hook for git commit
 // validation. Installs with a "Bash" matcher to intercept git commits.
 func InstallPreToolUseHooks(settingsPath string) error {
-	binaryPath, err := config.GetBinaryPath()
+	binaryPath, err := BinaryPath()
 	if err != nil {
 		return fmt.Errorf("failed to get binary path: %w", err)
 	}
@@ -281,7 +292,7 @@ func IsPreToolUseHooksInstalled(settingsPath string) (bool, error) {
 // InstallPostToolUseHooks installs the PostToolUse hook for GitHub
 // link tracking.
 func InstallPostToolUseHooks(settingsPath string) error {
-	binaryPath, err := config.GetBinaryPath()
+	binaryPath, err := BinaryPath()
 	if err != nil {
 		return fmt.Errorf("failed to get binary path: %w", err)
 	}
@@ -318,7 +329,7 @@ func IsPostToolUseHooksInstalled(settingsPath string) (bool, error) {
 // InstallUserPromptSubmitHook installs the UserPromptSubmit hook.
 // Unlike other hooks, UserPromptSubmit doesn't use matchers.
 func InstallUserPromptSubmitHook(settingsPath string) error {
-	binaryPath, err := config.GetBinaryPath()
+	binaryPath, err := BinaryPath()
 	if err != nil {
 		return fmt.Errorf("failed to get binary path: %w", err)
 	}

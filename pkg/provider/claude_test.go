@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ConfabulousDev/confab/pkg/hookconfig"
 	"github.com/ConfabulousDev/confab/pkg/types"
 )
 
@@ -281,6 +282,11 @@ func TestClaudeCodeInstallHooksWritesSettings(t *testing.T) {
 func TestClaudeCodeUninstallHooksClearsSettings(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv(ClaudeStateDirEnv, tmpDir)
+	// Pin a binary named confab: uninstall of the pre/post/user-prompt hooks
+	// recognises only confab-named commands, and the test binary is not one.
+	origBin := hookconfig.BinaryPath
+	hookconfig.BinaryPath = func() (string, error) { return "/usr/local/bin/confab", nil }
+	t.Cleanup(func() { hookconfig.BinaryPath = origBin })
 
 	p := ClaudeCode{}
 	if _, err := p.InstallHooks(); err != nil {
@@ -294,12 +300,9 @@ func TestClaudeCodeUninstallHooksClearsSettings(t *testing.T) {
 		t.Fatalf("settings.json missing: %v", err)
 	}
 	settings := string(data)
-	// Sync hooks have substring-based uninstall fallbacks so they're
-	// removed even when the binary name isn't "confab" (test mode).
-	// Pre/post/user-prompt uninstall is binary-path-strict and can't be
-	// exercised here without a real "confab" binary; assert the
-	// delegation by absence of error above.
-	for _, notWant := range []string{"hook session-start", "hook session-end"} {
+	for _, notWant := range []string{
+		"hook session-start", "hook session-end", "hook pre-tool-use", "hook post-tool-use", "hook user-prompt-submit",
+	} {
 		if strings.Contains(settings, notWant) {
 			t.Errorf("settings.json still contains %q after UninstallHooks()\n%s", notWant, settings)
 		}

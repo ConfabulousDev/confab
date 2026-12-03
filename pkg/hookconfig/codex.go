@@ -73,9 +73,9 @@ func editCodexHooks(configPath string, mode codexEditMode) (string, error) {
 	return configPath, nil
 }
 
-// BinaryPath resolves the confab binary written into Codex hook commands.
-// It is a variable so tests can pin a path named "confab": test binaries
-// have another name, which IsCodexHooksInstalled does not recognise.
+// BinaryPath resolves the confab binary written into Claude and Codex hook
+// commands. It is a variable so tests can pin a path named "confab": test
+// binaries have another name, which the Is*Installed checks do not recognise.
 var BinaryPath = config.GetBinaryPath
 
 // CodexHooksOutdated reports whether configPath carries a full set of
