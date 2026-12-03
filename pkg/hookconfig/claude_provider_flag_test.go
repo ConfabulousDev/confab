@@ -7,24 +7,13 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/config"
 )
 
-// installedClaudeCommand walks the nested hook structure for eventName and
-// returns the first confab hook command string found (or "").
+// installedClaudeCommand returns the first session-start/session-end hook
+// command under eventName (or "").
 func installedClaudeCommand(t *testing.T, settings *config.ClaudeSettings, eventName string) string {
 	t.Helper()
-	for _, entry := range settings.GetEventHooks(eventName) {
-		entryMap, ok := entry.(map[string]any)
-		if !ok {
-			continue
-		}
-		hooks, _ := entryMap["hooks"].([]any)
-		for _, h := range hooks {
-			hookMap, ok := h.(map[string]any)
-			if !ok {
-				continue
-			}
-			if cmd, ok := hookMap["command"].(string); ok && strings.Contains(cmd, "hook session-") {
-				return cmd
-			}
+	for _, cmd := range eventCommands(settings, eventName) {
+		if strings.Contains(cmd, "hook session-") {
+			return cmd
 		}
 	}
 	return ""
@@ -61,8 +50,8 @@ func TestInstallSyncHooks_AppendsProviderClaudeCode(t *testing.T) {
 
 // TestInstallSyncHooks_IdempotentOverOldNoFlagInstall verifies that
 // re-running install upgrades a pre-existing OLD (no-flag) Claude hook string
-// in place rather than appending a duplicate. The idempotency matcher uses
-// Contains "hook session-start"/"session-end", which matches both shapes.
+// in place rather than appending a duplicate. installHook replaces the
+// confab-named hook (isConfabHookEntry) in the "*" entry, whatever its shape.
 func TestInstallSyncHooks_IdempotentOverOldNoFlagInstall(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv(config.ClaudeStateDirEnv, tmpDir)
