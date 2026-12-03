@@ -572,10 +572,11 @@ func TestCursorParseSessionHook_DerivesTranscriptPath(t *testing.T) {
 	}
 }
 
-// When the payload already carries a transcript_path (sessionEnd), keep it.
+// When the payload already carries a valid transcript_path (sessionEnd), keep it.
 func TestCursorParseSessionHook_KeepsExplicitTranscriptPath(t *testing.T) {
+	t.Setenv(CursorStateDirEnv, "/custom/cursor")
 	const id = "124c525a-aaaa-bbbb-cccc-000000000001"
-	explicit := "/Users/jackie/.cursor/projects/Users-jackie-dev-confab/agent-transcripts/" + id + "/" + id + ".jsonl"
+	explicit := "/custom/cursor/projects/Users-jackie-dev-confab/agent-transcripts/" + id + "/" + id + ".jsonl"
 	input := `{"session_id":"` + id + `","transcript_path":"` + explicit + `"}`
 	hi, err := (Cursor{}).ParseSessionHook(strings.NewReader(input))
 	if err != nil {
@@ -583,6 +584,43 @@ func TestCursorParseSessionHook_KeepsExplicitTranscriptPath(t *testing.T) {
 	}
 	if hi.TranscriptPath() != explicit {
 		t.Errorf("TranscriptPath() = %q, want %q", hi.TranscriptPath(), explicit)
+	}
+}
+
+// TestCursorParseSessionHook_RejectsInvalidTranscriptPath (kata zeqq): the
+// sessionStart spawn path must validate the transcript_path it returns, the
+// same way sessionEnd's ReadSessionHookInput does. An explicit path outside
+// the Cursor projects dir, a relative path, a ".." escape, or a payload with
+// neither a path nor a workspace root to derive one from is rejected.
+func TestCursorParseSessionHook_RejectsInvalidTranscriptPath(t *testing.T) {
+	t.Setenv(CursorStateDirEnv, "/custom/cursor")
+	const id = "124c525a-aaaa-bbbb-cccc-000000000001"
+	cases := []struct {
+		name, payload, wantErr string
+	}{
+		{"explicit path outside the projects dir",
+			`{"session_id":"` + id + `","transcript_path":"/tmp/evil.jsonl","workspace_roots":["/w"]}`,
+			"invalid transcript_path"},
+		{"explicit relative path",
+			`{"session_id":"` + id + `","transcript_path":"projects/x/` + id + `.jsonl"}`,
+			"invalid transcript_path"},
+		{"explicit dot-dot escape",
+			`{"session_id":"` + id + `","transcript_path":"/custom/cursor/projects/../../../tmp/evil.jsonl"}`,
+			"invalid transcript_path"},
+		{"no path and no workspace root to derive one",
+			`{"session_id":"` + id + `"}`,
+			"transcript_path is required"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hi, err := (Cursor{}).ParseSessionHook(strings.NewReader(tc.payload))
+			if err == nil {
+				t.Fatalf("ParseSessionHook must reject %s, got path %q", tc.name, hi.TranscriptPath())
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("ParseSessionHook error = %q, want it to contain %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 

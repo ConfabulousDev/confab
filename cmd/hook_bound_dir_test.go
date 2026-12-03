@@ -3,6 +3,8 @@
 package cmd
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -94,5 +96,60 @@ func TestUploadConfigForHook_BoundDirOutsideClaudeHome(t *testing.T) {
 	}
 	if cfg.BackendURL != "https://b1.example" {
 		t.Errorf("backend = %q, want the bound dir's https://b1.example", cfg.BackendURL)
+	}
+}
+
+// TestClaudeUserPromptSubmit_BoundDirOutsideClaudeHome_SpawnsWithBinding
+// (kata zeqq): UserPromptSubmit validates like SessionStart, so a transcript
+// under a bound custom dir outside ~/.claude still spawns, carrying that dir.
+func TestClaudeUserPromptSubmit_BoundDirOutsideClaudeHome_SpawnsWithBinding(t *testing.T) {
+	setupSkillHookEnv(t)
+	launches := captureSpawns(t)
+	customDir := outsideClaudeDir(t)
+	writeClaudeBinding(t, customDir)
+
+	if err := handleUserPromptSubmit(bytes.NewReader(claudeSessionInput(t, customDir)), io.Discard); err != nil {
+		t.Fatalf("user-prompt-submit: %v", err)
+	}
+
+	if len(*launches) != 1 {
+		t.Fatalf("UserPromptSubmit from a bound dir must spawn one daemon, got %d launches", len(*launches))
+	}
+	if want := pathcanon.CanonicalDir(customDir); (*launches)[0].ConfigDir != want {
+		t.Errorf("daemon launch config dir = %q, want the bound dir %q", (*launches)[0].ConfigDir, want)
+	}
+}
+
+// TestClaudeUserPromptSubmit_UnboundDirOutsideClaudeHome_Rejected (kata
+// zeqq): an unbound custom dir is rejected by UserPromptSubmit exactly as by
+// SessionStart; before the fix UPS spawned a daemon for it anyway.
+func TestClaudeUserPromptSubmit_UnboundDirOutsideClaudeHome_Rejected(t *testing.T) {
+	setupSkillHookEnv(t)
+	launches := captureSpawns(t)
+	customDir := outsideClaudeDir(t)
+	writeClaudeBinding(t, outsideClaudeDir(t))
+
+	if err := handleUserPromptSubmit(bytes.NewReader(claudeSessionInput(t, customDir)), io.Discard); err != nil {
+		t.Fatalf("user-prompt-submit: %v", err)
+	}
+
+	if len(*launches) != 0 {
+		t.Errorf("UserPromptSubmit from an unbound custom dir must not spawn a daemon, got %+v", *launches)
+	}
+}
+
+// TestClaudeUserPromptSubmit_UnboundDirNoBindings_Rejected (kata zeqq): with
+// no bindings at all, an unbound custom dir must not spawn either; before the
+// fix that daemon synced to the default backend.
+func TestClaudeUserPromptSubmit_UnboundDirNoBindings_Rejected(t *testing.T) {
+	setupSkillHookEnv(t)
+	launches := captureSpawns(t)
+
+	if err := handleUserPromptSubmit(bytes.NewReader(claudeSessionInput(t, outsideClaudeDir(t))), io.Discard); err != nil {
+		t.Fatalf("user-prompt-submit: %v", err)
+	}
+
+	if len(*launches) != 0 {
+		t.Errorf("UserPromptSubmit from an unbound custom dir must not spawn a daemon, got %+v", *launches)
 	}
 }

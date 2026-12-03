@@ -126,6 +126,30 @@ func TestCodexHook_FiringSessionIsDirectChild_WalksUpToRoot_SpawnsDaemonForRoot(
 	}
 }
 
+// TestCodexHook_UnsafeRootIDFromStateDB_SpawnsForFiringSession (kata zeqq):
+// the root id WalkUpToRoot reads from Codex's SQLite becomes the daemon's
+// session id and a state-file path component. An id that fails
+// ValidateSessionID must not reach the spawn; the walk degrades to the
+// firing session instead.
+func TestCodexHook_UnsafeRootIDFromStateDB_SpawnsForFiringSession(t *testing.T) {
+	fixture, _ := setupCodexHookEnv(t)
+	firing := fixture.AddSubagentNoEdge(t, "firing-unsafe-parent",
+		codextest.SubagentOpts{ThreadSource: "user"}).WithSessionMeta("/work")
+	fixture.InsertEdge("../../evil", firing.ThreadUUID())
+	launches := captureSpawns(t)
+
+	if err := runCodexSessionStart(t, codexHookInputJSON(t, firing.ThreadUUID(), firing.Path())); err != nil {
+		t.Fatalf("hook: %v", err)
+	}
+	if len(*launches) != 1 {
+		t.Fatalf("expected one daemon for the firing session, got %+v", *launches)
+	}
+	if got := (*launches)[0]; got.ExternalID != firing.ThreadUUID() || got.TranscriptPath != firing.Path() {
+		t.Errorf("daemon launched for (%q, %q), want the firing session (%q, %q), never an unsafe root id",
+			got.ExternalID, got.TranscriptPath, firing.ThreadUUID(), firing.Path())
+	}
+}
+
 func TestCodexHook_FiringSessionIsGrandchild_WalksUpToTopMostRoot(t *testing.T) {
 	origSpawn := spawnDaemonFunc
 	defer func() { spawnDaemonFunc = origSpawn }()

@@ -100,7 +100,8 @@ func (p Cursor) deriveTranscriptPath(sessionID string, workspaceRoots []string) 
 // it derives the path from workspace_roots[0] + session_id so the standard
 // launch path (which reads HookInput.TranscriptPath()) works unchanged. A
 // payload that already carries an explicit transcript_path (e.g. sessionEnd)
-// keeps it.
+// keeps it. Either way the returned path is required and validated, like
+// ClaudeCode/Codex ParseSessionHook (kata zeqq).
 func (p Cursor) ParseSessionHook(r io.Reader) (HookInput, error) {
 	in, err := p.ReadHookInput(r)
 	if err != nil {
@@ -109,12 +110,15 @@ func (p Cursor) ParseSessionHook(r io.Reader) (HookInput, error) {
 	if in.TranscriptPath == "" {
 		in.TranscriptPath = p.deriveTranscriptPath(in.SessionID, in.WorkspaceRoots)
 	}
+	if err := p.validateRequiredTranscriptPath(in.TranscriptPath); err != nil {
+		return nil, err
+	}
 	return cursorHookInputAdapter{inner: in}, nil
 }
 
 // ReadHookInput reads and validates raw Cursor hook JSON: session_id required
-// and safe; transcript_path NOT required (null at sessionStart, derived by
-// ParseSessionHook). This is the non-strict reader used on the spawn path.
+// and safe; transcript_path NOT required (null at sessionStart, derived and
+// then validated by ParseSessionHook).
 func (Cursor) ReadHookInput(r io.Reader) (*types.CursorHookInput, error) {
 	return types.ReadCursorHookInput(r)
 }
@@ -122,19 +126,28 @@ func (Cursor) ReadHookInput(r io.Reader) (*types.CursorHookInput, error) {
 // ReadSessionHookInput reads Cursor session hook JSON and additionally requires
 // + validates transcript_path, mirroring ClaudeCode.ReadSessionHookInput. Used
 // where a populated transcript_path is required (e.g. sessionEnd / offline
-// flows); the spawn path uses ReadHookInput + path derivation instead.
+// flows); the spawn path uses ParseSessionHook, which may derive the path.
 func (p Cursor) ReadSessionHookInput(r io.Reader) (*types.CursorHookInput, error) {
 	input, err := p.ReadHookInput(r)
 	if err != nil {
 		return nil, err
 	}
-	if input.TranscriptPath == "" {
-		return nil, fmt.Errorf("transcript_path is required")
-	}
-	if err := p.ValidateTranscriptPath(input.TranscriptPath); err != nil {
-		return nil, fmt.Errorf("invalid transcript_path: %w", err)
+	if err := p.validateRequiredTranscriptPath(input.TranscriptPath); err != nil {
+		return nil, err
 	}
 	return input, nil
+}
+
+// validateRequiredTranscriptPath rejects an empty or invalid transcript path,
+// with the same error wording as ClaudeCode.ReadSessionHookInput.
+func (p Cursor) validateRequiredTranscriptPath(path string) error {
+	if path == "" {
+		return fmt.Errorf("transcript_path is required")
+	}
+	if err := p.ValidateTranscriptPath(path); err != nil {
+		return fmt.Errorf("invalid transcript_path: %w", err)
+	}
+	return nil
 }
 
 // ValidateTranscriptPath checks that a Cursor transcript path is safe, mirroring
