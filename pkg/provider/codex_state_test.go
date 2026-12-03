@@ -251,6 +251,49 @@ func TestWalkUpToRoot_MissingThreadInDB_ReturnsFiringThread(t *testing.T) {
 	}
 }
 
+// TestWalkUpToRoot_RootRolloutPathOutsideSessions_ReturnsFiringThread (kata
+// zeqq): the root's rollout_path comes from Codex's SQLite and is a daemon
+// watch target, so it must pass ValidateRolloutPath. A path outside the
+// sessions dir degrades to "firing session is root" with no path.
+func TestWalkUpToRoot_RootRolloutPathOutsideSessions_ReturnsFiringThread(t *testing.T) {
+	f := codextest.NewFixture(t)
+	root := f.AddRoot("root-bad-path").WithSessionMeta("/")
+	child := f.AddSubagent(root.ThreadUUID(), "child-bad-path", codextest.SubagentOpts{AgentRole: "worker"}).
+		WithSessionMeta("/")
+	evil := filepath.Join(t.TempDir(), "rollout-2026-01-01T00-00-00-"+root.ThreadUUID()+".jsonl")
+	if _, err := f.DB().Exec(`UPDATE threads SET rollout_path = ? WHERE id = ?`, evil, root.ThreadUUID()); err != nil {
+		t.Fatalf("update rollout_path: %v", err)
+	}
+
+	got, gotPath, err := provider.Codex{}.WalkUpToRoot(child.ThreadUUID())
+	if err != nil {
+		t.Fatalf("WalkUpToRoot: %v", err)
+	}
+	if got != child.ThreadUUID() || gotPath != "" {
+		t.Fatalf("WalkUpToRoot = (%q, %q), want the firing thread (%q, \"\") for a root rollout_path outside the sessions dir",
+			got, gotPath, child.ThreadUUID())
+	}
+}
+
+// TestWalkUpToRoot_RootIDUnsafe_ReturnsFiringThread (kata zeqq): the root id
+// becomes a daemon state-file path component, so an id from SQLite that fails
+// ValidateSessionID degrades to "firing session is root".
+func TestWalkUpToRoot_RootIDUnsafe_ReturnsFiringThread(t *testing.T) {
+	f := codextest.NewFixture(t)
+	child := f.AddSubagentNoEdge(t, "child-unsafe-parent", codextest.SubagentOpts{AgentRole: "worker"}).
+		WithSessionMeta("/")
+	f.InsertEdge("../../evil", child.ThreadUUID())
+
+	got, gotPath, err := provider.Codex{}.WalkUpToRoot(child.ThreadUUID())
+	if err != nil {
+		t.Fatalf("WalkUpToRoot: %v", err)
+	}
+	if got != child.ThreadUUID() || gotPath != "" {
+		t.Fatalf("WalkUpToRoot = (%q, %q), want the firing thread (%q, \"\") for an unsafe root id",
+			got, gotPath, child.ThreadUUID())
+	}
+}
+
 func TestWalkUpToRoot_EdgeAppearsAfterRetry_Succeeds(t *testing.T) {
 	tightenRetry(t, 8, time.Millisecond)
 

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -422,7 +423,7 @@ func TestUserPromptSubmitSpawnsDaemon(t *testing.T) {
 
 		hookInput := map[string]string{
 			"session_id":      "teleport-session-1234-1234-123456789abc",
-			"transcript_path": filepath.Join(tmpDir, "transcript.jsonl"),
+			"transcript_path": testTranscriptPath(tmpDir),
 			"cwd":             tmpDir,
 			"prompt":          "Hello, Claude!",
 		}
@@ -469,7 +470,7 @@ func TestUserPromptSubmitSpawnsDaemon(t *testing.T) {
 
 		hookInput := map[string]string{
 			"session_id":      sessionID,
-			"transcript_path": filepath.Join(tmpDir, "transcript.jsonl"),
+			"transcript_path": testTranscriptPath(tmpDir),
 			"cwd":             tmpDir,
 			"prompt":          "Hello again!",
 		}
@@ -528,6 +529,77 @@ func TestUserPromptSubmitSpawnsDaemon(t *testing.T) {
 			t.Error("expected continue=true even on error")
 		}
 	})
+}
+
+// upsResponseBytes is the exact stdout UserPromptSubmit must write on every
+// path, spawn or not: Claude Code parses it, so it must never change shape.
+const upsResponseBytes = `{"continue":true,"stopReason":"","suppressOutput":true}` + "\n"
+
+// TestUserPromptSubmitRejectsUnvalidatedTranscriptPath (kata zeqq):
+// UserPromptSubmit must apply SessionStart's transcript_path validation, so a
+// path that is outside the Claude roots, relative, or contains ".." never
+// spawns a daemon. The hook response stays byte-identical either way.
+func TestUserPromptSubmitRejectsUnvalidatedTranscriptPath(t *testing.T) {
+	cases := []struct {
+		name string
+		path func(tmpDir string) string
+	}{
+		{"outside the Claude roots", func(tmpDir string) string { return filepath.Join(tmpDir, "evil.jsonl") }},
+		{"relative path", func(string) string { return filepath.Join("projects", "enc", "s.jsonl") }},
+		{"dot-dot escape from the projects dir", func(tmpDir string) string {
+			return filepath.Join(tmpDir, ".claude", "projects", "enc") + "/../../../evil.jsonl"
+		}},
+		{"missing transcript_path", func(string) string { return "" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := setupSyncTestEnv(t)
+			launches := captureSpawns(t)
+
+			in, _ := json.Marshal(map[string]string{
+				"session_id":      "ups-reject-1234-1234-123456789abc",
+				"transcript_path": tc.path(tmpDir),
+				"cwd":             tmpDir,
+				"prompt":          "hi",
+			})
+			var out bytes.Buffer
+			if err := handleUserPromptSubmit(bytes.NewReader(in), &out); err != nil {
+				t.Fatalf("handleUserPromptSubmit must not fail the hook: %v", err)
+			}
+			if len(*launches) != 0 {
+				t.Errorf("UserPromptSubmit must not spawn a daemon for an invalid transcript_path, got %+v", *launches)
+			}
+			if out.String() != upsResponseBytes {
+				t.Errorf("hook stdout = %q, want %q", out.String(), upsResponseBytes)
+			}
+		})
+	}
+}
+
+// TestUserPromptSubmitValidPathResponseBytes: the spawn path writes the same
+// exact response bytes as the reject path.
+func TestUserPromptSubmitValidPathResponseBytes(t *testing.T) {
+	tmpDir := setupSyncTestEnv(t)
+	launches := captureSpawns(t)
+
+	in, _ := json.Marshal(map[string]string{
+		"session_id":      "ups-valid-1234-1234-123456789abc",
+		"transcript_path": testTranscriptPath(tmpDir),
+		"cwd":             tmpDir,
+	})
+	var out bytes.Buffer
+	if err := handleUserPromptSubmit(bytes.NewReader(in), &out); err != nil {
+		t.Fatalf("handleUserPromptSubmit: %v", err)
+	}
+	if len(*launches) != 1 {
+		t.Fatalf("UserPromptSubmit with a valid transcript_path must spawn one daemon, got %d", len(*launches))
+	}
+	if got := (*launches)[0].TranscriptPath; got != testTranscriptPath(tmpDir) {
+		t.Errorf("daemon transcript_path = %q, want %q", got, testTranscriptPath(tmpDir))
+	}
+	if out.String() != upsResponseBytes {
+		t.Errorf("hook stdout = %q, want %q", out.String(), upsResponseBytes)
+	}
 }
 
 func TestMaybeSpawnDaemonOpencode(t *testing.T) {

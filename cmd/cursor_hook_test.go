@@ -125,6 +125,31 @@ func TestCursorHook_SessionStart_DerivesPathAndSpawns(t *testing.T) {
 	}
 }
 
+// TestCursorHook_SessionStart_ExplicitPathOutsideProjects_NoSpawn (kata
+// zeqq): an explicit sessionStart transcript_path outside the Cursor projects
+// dir is rejected; no daemon watches or uploads it.
+func TestCursorHook_SessionStart_ExplicitPathOutsideProjects_NoSpawn(t *testing.T) {
+	const sessionID = "cursor-start-evil"
+	tmpHome, _ := setupCursorHookEnv(t, sessionID)
+	launches := captureSpawns(t)
+
+	in, err := json.Marshal(types.CursorHookInput{
+		SessionID:      sessionID,
+		HookEventName:  "sessionStart",
+		WorkspaceRoots: []string{"/Users/jackie/dev/confab"},
+		TranscriptPath: filepath.Join(tmpHome, "evil.jsonl"),
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := runCursorSessionStart(t, in); err != nil {
+		t.Fatalf("hook: %v", err)
+	}
+	if len(*launches) != 0 {
+		t.Errorf("Cursor sessionStart must not spawn a daemon for a transcript_path outside the projects dir, got %+v", *launches)
+	}
+}
+
 // TestCursorHook_SessionEnd_StopsCursorDaemon confirms session-end routes to
 // StopDaemonForProvider(NameCursor, ...). The daemon state lives under the
 // cursor provider, so the Claude-only StopDaemon would never find it; the

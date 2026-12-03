@@ -34,28 +34,19 @@ func init() {
 // handleUserPromptSubmit processes UserPromptSubmit hook events. Hard-bound
 // to ClaudeCode: Codex doesn't install this hook event because its daemon
 // liveness model (parent-PID monitoring) already covers the case Claude
-// uses UserPromptSubmit to backfill.
+// uses UserPromptSubmit to backfill. The launch is built exactly as
+// SessionStart builds it, so transcript_path gets the same validation
+// (kata zeqq).
 func handleUserPromptSubmit(r io.Reader, w io.Writer) error {
 	logger.Info("UserPromptSubmit hook triggered")
 
 	defer writeClaudeHookResponse(w, true)
 
 	claude := provider.ClaudeCode{}
-	hookInput, err := claude.ReadHookInput(r)
+	launch, err := buildStandardLaunchArgs(claude, r)
 	if err != nil {
 		logger.Warn("Failed to read hook input: %v", err)
 		return nil
-	}
-
-	logger.Debug("UserPromptSubmit session_id=%s prompt_length=%d",
-		hookInput.SessionID, len(hookInput.Prompt))
-
-	launch := &daemonLaunchInput{
-		Provider:       claude.Name(),
-		ExternalID:     hookInput.SessionID,
-		TranscriptPath: hookInput.TranscriptPath,
-		CWD:            hookInput.CWD,
-		ConfigDir:      configDirForHook(claude.Name(), hookInput.TranscriptPath),
 	}
 
 	spawned, err := maybeSpawnDaemon(claude, launch)

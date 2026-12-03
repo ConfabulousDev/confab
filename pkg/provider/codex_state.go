@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ConfabulousDev/confab/pkg/logger"
+	"github.com/ConfabulousDev/confab/pkg/types"
 
 	_ "modernc.org/sqlite"
 )
@@ -263,7 +264,29 @@ func (p Codex) WalkUpToRoot(threadUUID string) (rootUUID, rootRolloutPath string
 	}
 
 	rolloutPath, _ := p.lookupRolloutPath(ctx, db, current)
+	if err := p.validateWalkResult(current, rolloutPath); err != nil {
+		logger.Warn("codex walk_up_to_root: ignoring root %q from state DB (%v); treating %s as root",
+			current, err, threadUUID)
+		return threadUUID, "", nil
+	}
 	return current, rolloutPath, nil
+}
+
+// validateWalkResult checks the root id and rollout path WalkUpToRoot read
+// from Codex's SQLite before callers use them: the id becomes a daemon
+// state-file path component and the path a daemon watch target (kata zeqq).
+// An empty rolloutPath (thread row missing) is allowed.
+func (p Codex) validateWalkResult(rootUUID, rolloutPath string) error {
+	if err := types.ValidateSessionID(rootUUID); err != nil {
+		return err
+	}
+	if rolloutPath == "" {
+		return nil
+	}
+	if err := p.ValidateRolloutPath(rolloutPath); err != nil {
+		return fmt.Errorf("invalid rollout_path: %w", err)
+	}
+	return nil
 }
 
 // lookupParentWithRetry queries the immediate parent of childUUID from

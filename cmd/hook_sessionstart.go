@@ -139,8 +139,11 @@ func refreshSkills(providerName, configDir string) {
 	}
 }
 
-// buildStandardLaunchArgs reads hook input from stdin for Claude/Codex
-// providers, resolving subagent rollouts to roots when applicable.
+// buildStandardLaunchArgs reads hook input from stdin for the file-based
+// providers (Claude/Codex/Cursor), resolving subagent rollouts to roots when
+// applicable. ParseSessionHook validates the transcript path. Shared by
+// SessionStart and Claude's UserPromptSubmit so both spawn paths validate
+// identically (kata zeqq).
 func buildStandardLaunchArgs(p provider.Provider, r io.Reader) (*daemonLaunchInput, error) {
 	in, err := p.ParseSessionHook(r)
 	if err != nil {
