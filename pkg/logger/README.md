@@ -37,9 +37,9 @@ logger.Get().SetSession(ext, sess)    // Set "[ext=... sess=...]" prefix
 
 ## Invariants
 
-- Thread-safe: all methods are mutex-protected.
-- `Get()` must always return a usable logger — if `Init()` fails, `Get()` falls back to a stderr-only logger.
-- `ResetForTesting()` is for tests only — it resets the singleton so the next `Get()` re-initializes.
+- Thread-safe: all methods are mutex-protected, and `instance` is written only inside `once.Do` and read only after it (`Init`/`Get`), so concurrent first use is race-free.
+- `Get()` never returns nil. If the log file can't be set up (`$HOME` unset, `~/.confab/logs` or `CONFAB_LOG_DIR` not creatable), `Init()` returns the error and installs a stderr logger that writes each line once; every later `Init()` returns that same error.
+- `ResetForTesting()` is for tests only — it resets the singleton so the next `Get()` re-initializes. It is unsynchronised: call it only when no goroutine from an earlier test can still be logging.
 
 ## Dependencies
 
