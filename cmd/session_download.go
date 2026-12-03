@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
-	"strings"
 	"time"
 
 	confabhttp "github.com/ConfabulousDev/confab/pkg/http"
@@ -109,51 +109,75 @@ func downloadMainTranscript(client *confabhttp.Client, id string, files []sessio
 		return fmt.Errorf("no transcript file found for session")
 	}
 
-	path := buildSessionFileDownloadPath(id, transcriptFile.FileName)
-	return client.GetRawToWriter(path, os.Stdout)
+	urlPath := buildSessionFileDownloadPath(id, transcriptFile.FileName)
+	return client.GetRawToWriter(urlPath, os.Stdout)
 }
 
-// downloadAllFiles downloads every file to the output directory.
+// downloadAllFiles downloads every file to the output directory, keeping the
+// backend's relative subpath (e.g. opencode/<id>/messages.jsonl) so files
+// that share a basename don't overwrite each other. Writes go through an
+// os.Root, so no name or pre-existing symlink can reach outside outputDir.
 func downloadAllFiles(client *confabhttp.Client, id string, outputDir string, files []sessionFile) error {
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
-
-	absOutputDir, err := filepath.Abs(outputDir)
+	root, err := os.OpenRoot(outputDir)
 	if err != nil {
-		return fmt.Errorf("failed to resolve output directory: %w", err)
+		return fmt.Errorf("failed to open output directory: %w", err)
 	}
+	defer root.Close()
 
 	var failedFiles []string
 	for _, f := range files {
-		path := buildSessionFileDownloadPath(id, f.FileName)
-		destPath := filepath.Join(outputDir, filepath.Base(f.FileName))
-
-		// Prevent path traversal
-		absDest, err := filepath.Abs(destPath)
-		if err != nil || !strings.HasPrefix(absDest, absOutputDir+string(filepath.Separator)) {
+		rel, ok := localFileName(f.FileName)
+		if !ok {
 			failedFiles = append(failedFiles, f.FileName)
 			continue
 		}
-
-		outFile, err := os.Create(destPath)
-		if err != nil {
+		if err := downloadFileTo(client, root, buildSessionFileDownloadPath(id, f.FileName), rel); err != nil {
 			failedFiles = append(failedFiles, f.FileName)
 			continue
 		}
-
-		if err := client.GetRawToWriter(path, outFile); err != nil {
-			outFile.Close()
-			failedFiles = append(failedFiles, f.FileName)
-			continue
-		}
-		outFile.Close()
+		fmt.Fprintf(os.Stderr, "%s (%s)\n", filepath.Join(outputDir, rel), f.FileType)
 	}
 
 	if len(failedFiles) > 0 {
-		return fmt.Errorf("failed to download: %v", failedFiles)
+		return fmt.Errorf("failed to download: %q", failedFiles)
 	}
 
 	fmt.Fprintf(os.Stderr, "Downloaded %d files to %s\n", len(files), outputDir)
 	return nil
+}
+
+// localFileName maps a backend file name (slash-separated, chosen by the
+// uploader, so untrusted) to a relative local path. It rejects names that
+// are absolute, escape the directory, or are not in clean form ("./x",
+// "a//b", "a/../b"), so two backend names never map to one local path.
+func localFileName(name string) (string, bool) {
+	if path.Clean(name) != name {
+		return "", false
+	}
+	rel := filepath.FromSlash(name)
+	return rel, filepath.IsLocal(rel)
+}
+
+// downloadFileTo streams one file to rel under root, creating parent
+// directories. On failure it removes the file so no partial download is
+// left behind.
+func downloadFileTo(client *confabhttp.Client, root *os.Root, urlPath, rel string) error {
+	if err := root.MkdirAll(filepath.Dir(rel), 0755); err != nil {
+		return err
+	}
+	out, err := root.Create(rel)
+	if err != nil {
+		return err
+	}
+	err = client.GetRawToWriter(urlPath, out)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		root.Remove(rel)
+	}
+	return err
 }

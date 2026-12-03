@@ -50,6 +50,22 @@ func SetMaxResponseSizeForTest(n int64) (restore func()) {
 	return func() { maxResponseSize = prev }
 }
 
+// maxStreamSize caps a body GetRawToWriter streams to its writer. The body
+// never sits in memory, so this only guards the writer's destination (disk,
+// stdout) against an unbounded response; it is far above maxResponseSize
+// because a raw transcript can legitimately exceed 32MB. A body over the cap
+// is an error, never a silent truncation. A var so tests can lower it via
+// SetMaxStreamSizeForTest. Do not mutate from production code.
+var maxStreamSize int64 = 1 << 30 // 1GiB
+
+// SetMaxStreamSizeForTest temporarily lowers the stream cap. Returns a
+// restore function that callers should defer. Test code only.
+func SetMaxStreamSizeForTest(n int64) (restore func()) {
+	prev := maxStreamSize
+	maxStreamSize = n
+	return func() { maxStreamSize = prev }
+}
+
 // userAgent is set once at startup via SetUserAgent
 var userAgent string
 
@@ -285,8 +301,14 @@ func (c *Client) GetRawToWriter(path string, w io.Writer) error {
 		return err
 	}
 
-	if _, err := io.Copy(w, io.LimitReader(resp.Body, maxResponseSize)); err != nil {
+	// Copy one byte past the cap so an over-cap body is detected, not
+	// silently truncated.
+	n, err := io.Copy(w, io.LimitReader(resp.Body, maxStreamSize+1))
+	if err != nil {
 		return fmt.Errorf("failed to read response body: %w", err)
+	}
+	if n > maxStreamSize {
+		return fmt.Errorf("response body exceeds %d bytes", maxStreamSize)
 	}
 
 	return nil
