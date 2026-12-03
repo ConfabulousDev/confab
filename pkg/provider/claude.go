@@ -64,14 +64,14 @@ func (ClaudeCode) CLIBinaryName() string { return "claude" }
 // PostToolUse hooks that drive bidirectional GitHub linking.
 func (ClaudeCode) SupportsCommitLinking() bool { return true }
 
-// ParseSessionHook reads a Claude SessionStart hook payload and returns
-// the provider-agnostic view.
-func (p ClaudeCode) ParseSessionHook(r io.Reader) (HookInput, error) {
+// ParseSessionHook reads a Claude SessionStart hook payload.
+// ReadSessionHookInput requires and validates transcript_path.
+func (p ClaudeCode) ParseSessionHook(r io.Reader) (SessionStart, error) {
 	in, err := p.ReadSessionHookInput(r)
 	if err != nil {
-		return nil, err
+		return SessionStart{}, err
 	}
-	return claudeHookInputAdapter{inner: in}, nil
+	return SessionStart{ExternalID: in.SessionID, TranscriptPath: in.TranscriptPath, CWD: in.CWD}, nil
 }
 
 // WalkUpToRoot is the identity walk for Claude Code: there is no thread
@@ -81,7 +81,7 @@ func (ClaudeCode) WalkUpToRoot(sessionID string) (string, string, error) {
 }
 
 // ShouldSpawnForInput is unconditional for Claude Code.
-func (ClaudeCode) ShouldSpawnForInput(HookInput) bool { return true }
+func (ClaudeCode) ShouldSpawnForInput(SessionStart) bool { return true }
 
 // InstallHooks installs all four Confabulous Code hook bundles (sync, PreToolUse,
 // PostToolUse, UserPromptSubmit). Returns the settings.json path.

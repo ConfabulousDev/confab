@@ -190,9 +190,6 @@ func TestReadHookInput(t *testing.T) {
 		if got.ToolName != "" {
 			t.Errorf("ToolName should be empty, got %q", got.ToolName)
 		}
-		if got.ParentPID != 0 {
-			t.Errorf("ParentPID should be 0, got %d", got.ParentPID)
-		}
 	})
 }
 

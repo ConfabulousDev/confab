@@ -351,27 +351,32 @@ func TestCodexParseSessionHook(t *testing.T) {
 		t.Fatalf("failed to write rollout: %v", err)
 	}
 
-	payload := `{"session_id":"` + id + `","transcript_path":"` + rolloutPath + `","cwd":"/work/here","hook_event_name":"session_start"}`
+	// The payload carries a model; Codex deliberately leaves SessionStart.Model
+	// unmapped (the backend length-validates metadata.model for every provider).
+	payload := `{"session_id":"` + id + `","transcript_path":"` + rolloutPath + `","cwd":"/work/here","hook_event_name":"session_start","model":"gpt-5-codex"}`
 
-	in, err := (Codex{}).ParseSessionHook(strings.NewReader(payload))
+	got, err := (Codex{}).ParseSessionHook(strings.NewReader(payload))
 	if err != nil {
 		t.Fatalf("ParseSessionHook() error = %v", err)
 	}
-	if got := in.SessionID(); got != id {
-		t.Errorf("SessionID() = %q", got)
+	want := SessionStart{ExternalID: id, TranscriptPath: rolloutPath, CWD: "/work/here"}
+	if got != want {
+		t.Errorf("ParseSessionHook() = %+v, want %+v (Model must stay unmapped)", got, want)
 	}
-	if got := in.TranscriptPath(); got != rolloutPath {
-		t.Errorf("TranscriptPath() = %q", got)
-	}
-	if got := in.CWD(); got != "/work/here" {
-		t.Errorf("CWD() = %q", got)
-	}
-	if got := in.HookEventName(); got != "session_start" {
-		t.Errorf("HookEventName() = %q", got)
-	}
+}
 
-	if _, ok := in.(codexHookInputAdapter); !ok {
-		t.Fatalf("ParseSessionHook returned %T, want codexHookInputAdapter", in)
+func TestCodexParseSessionHookRejectsMissingOrInvalidPath(t *testing.T) {
+	t.Setenv(CodexStateDirEnv, t.TempDir())
+	id := "abcd1234-abcd-1234-abcd-1234abcd1234"
+	for name, payload := range map[string]string{
+		"missing transcript_path": `{"session_id":"` + id + `"}`,
+		"path outside sessions":   `{"session_id":"` + id + `","transcript_path":"/etc/passwd"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := (Codex{}).ParseSessionHook(strings.NewReader(payload)); err == nil {
+				t.Fatalf("ParseSessionHook must reject %s, got %+v", name, got)
+			}
+		})
 	}
 }
 
@@ -449,10 +454,10 @@ func TestCodexShouldSpawnForInput_ThreadSourceCoverage(t *testing.T) {
 			if !tt.missing {
 				writeCodexRollout(t, sessionsDir, tt.id, tt.metaFields)
 			}
-			in := codexHookInputAdapter{inner: &types.CodexHookInput{
-				SessionID:      "abcd1234-abcd-1234-abcd-1234abcd1234",
+			in := SessionStart{
+				ExternalID:     "abcd1234-abcd-1234-abcd-1234abcd1234",
 				TranscriptPath: path,
-			}}
+			}
 			if got := (Codex{}).ShouldSpawnForInput(in); got != tt.want {
 				t.Fatalf("ShouldSpawnForInput(%s) = %v, want %v", tt.name, got, tt.want)
 			}

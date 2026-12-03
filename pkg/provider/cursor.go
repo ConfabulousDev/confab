@@ -95,25 +95,30 @@ func (p Cursor) deriveTranscriptPath(sessionID string, workspaceRoots []string) 
 	return filepath.Join(projectsDir, root, "agent-transcripts", sessionID, sessionID+".jsonl")
 }
 
-// ParseSessionHook reads a Cursor sessionStart-style hook payload and returns
-// the provider-agnostic view. Because transcript_path is null at sessionStart,
-// it derives the path from workspace_roots[0] + session_id so the standard
-// launch path (which reads HookInput.TranscriptPath()) works unchanged. A
-// payload that already carries an explicit transcript_path (e.g. sessionEnd)
-// keeps it. Either way the returned path is required and validated, like
-// ClaudeCode/Codex ParseSessionHook (kata zeqq).
-func (p Cursor) ParseSessionHook(r io.Reader) (HookInput, error) {
+// ParseSessionHook reads a Cursor sessionStart-style hook payload. Because
+// transcript_path is null at sessionStart, it derives the path from
+// workspace_roots[0] + session_id. A payload that already carries an explicit
+// transcript_path (e.g. sessionEnd) keeps it. Either way the returned path is
+// required and validated, like ClaudeCode/Codex ParseSessionHook (kata zeqq),
+// so a payload with neither a path nor a workspace root is an error. CWD is
+// the first workspace root; Model is the payload's model (Cursor's JSONL
+// carries none).
+func (p Cursor) ParseSessionHook(r io.Reader) (SessionStart, error) {
 	in, err := p.ReadHookInput(r)
 	if err != nil {
-		return nil, err
+		return SessionStart{}, err
 	}
 	if in.TranscriptPath == "" {
 		in.TranscriptPath = p.deriveTranscriptPath(in.SessionID, in.WorkspaceRoots)
 	}
 	if err := p.validateRequiredTranscriptPath(in.TranscriptPath); err != nil {
-		return nil, err
+		return SessionStart{}, err
 	}
-	return cursorHookInputAdapter{inner: in}, nil
+	ss := SessionStart{ExternalID: in.SessionID, TranscriptPath: in.TranscriptPath, Model: in.Model}
+	if len(in.WorkspaceRoots) > 0 {
+		ss.CWD = in.WorkspaceRoots[0]
+	}
+	return ss, nil
 }
 
 // ReadHookInput reads and validates raw Cursor hook JSON: session_id required
@@ -180,7 +185,7 @@ func (Cursor) WalkUpToRoot(sessionID string) (string, string, error) {
 
 // ShouldSpawnForInput is unconditional for Cursor: subagents never fire
 // sessionStart, so there is no duplicate-daemon risk to suppress (kata 6kys).
-func (Cursor) ShouldSpawnForInput(HookInput) bool { return true }
+func (Cursor) ShouldSpawnForInput(SessionStart) bool { return true }
 
 // WriteHookResponse writes an empty JSON object ({}) and relies on exit 0.
 // Cursor's sessionStart response schema is {env?, additional_context?} and is

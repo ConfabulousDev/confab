@@ -502,68 +502,6 @@ func TestOpencodeHook_SessionStart_NoDuplicateSpawn(t *testing.T) {
 	}
 }
 
-func TestBuildOpencodeLaunchArgs(t *testing.T) {
-	tests := []struct {
-		name      string
-		input     string
-		wantID    string
-		wantCWD   string
-		wantError bool
-	}{
-		{
-			name:    "valid input",
-			input:   `{"session_id":"test-0199","cwd":"/work"}`,
-			wantID:  "test-0199",
-			wantCWD: "/work",
-		},
-		{
-			name:      "missing session_id",
-			input:     `{"cwd":"/work"}`,
-			wantError: true,
-		},
-		{
-			name:      "invalid JSON",
-			input:     `not-json`,
-			wantError: true,
-		},
-		{
-			name:      "empty input",
-			input:     ``,
-			wantError: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			launch, err := buildOpencodeLaunchArgs(strings.NewReader(tt.input))
-			if tt.wantError {
-				if err == nil {
-					t.Fatal("expected error, got nil")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if launch == nil {
-				t.Fatal("expected launch, got nil")
-			}
-			if launch.Provider != provider.NameOpencode {
-				t.Errorf("Provider = %q, want %q", launch.Provider, provider.NameOpencode)
-			}
-			if launch.ExternalID != tt.wantID {
-				t.Errorf("ExternalID = %q, want %q", launch.ExternalID, tt.wantID)
-			}
-			if launch.CWD != tt.wantCWD {
-				t.Errorf("CWD = %q, want %q", launch.CWD, tt.wantCWD)
-			}
-			if launch.TranscriptPath != "" {
-				t.Errorf("TranscriptPath = %q, want \"\"", launch.TranscriptPath)
-			}
-		})
-	}
-}
-
 func TestCodexHook_RespondsWithoutPanic_WhenNoSpawn(t *testing.T) {
 	origSpawn := spawnDaemonFunc
 	defer func() { spawnDaemonFunc = origSpawn }()
@@ -593,107 +531,160 @@ func TestCodexHook_RespondsWithoutPanic_WhenNoSpawn(t *testing.T) {
 	}
 }
 
-// CF-549 buildOpencodeLaunchArgs tests --------------------------------------
+// --- Session-start end to end through sessionStartFromReader (kata sw2j) ---
+// Every provider, OpenCode included, goes through buildStandardLaunchArgs:
+// ParseSessionHook → walk-up → config dir → spawn gate.
 
-// TestBuildOpencodeLaunchArgsUsesInlineCWD asserts the fast path: when the
-// plugin sends cwd inline (session.created flow), no SQLite lookup runs
-// and the launch input carries that cwd verbatim.
-func TestBuildOpencodeLaunchArgsUsesInlineCWD(t *testing.T) {
-	// Sentinel DB path that does not exist; if we accidentally do the
-	// lookup, it would surface the path in a log/error. The fast path
-	// must not touch the DB at all.
-	t.Setenv(provider.OpenCodeDBEnv, filepath.Join(t.TempDir(), "should-not-be-read.db"))
+// runSessionStart runs the unified SessionStart handler for providerName and
+// returns what it wrote to the hook's stdout.
+func runSessionStart(t *testing.T, providerName string, in []byte) string {
+	t.Helper()
+	orig := hookProviderName
+	hookProviderName = providerName
+	defer func() { hookProviderName = orig }()
+	var out bytes.Buffer
+	if err := sessionStartFromReader(bytes.NewReader(in), &out); err != nil {
+		t.Fatalf("sessionStartFromReader must exit 0 (nil error), got: %v", err)
+	}
+	return out.String()
+}
 
-	in := []byte(`{"session_id":"ses_inline","cwd":"/work/inline","parent_pid":42}`)
-	launch, err := buildOpencodeLaunchArgs(bytes.NewReader(in))
-	if err != nil {
-		t.Fatalf("buildOpencodeLaunchArgs: %v", err)
+// setupOpencodeHookEnv points HOME at a temp dir and the OpenCode DB at dbPath
+// (a missing file when ""), so no test ever reads the live OpenCode DB.
+func setupOpencodeHookEnv(t *testing.T, dbPath string) {
+	t.Helper()
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	if dbPath == "" {
+		dbPath = filepath.Join(tmpHome, "missing-opencode.db")
 	}
-	if launch.CWD != "/work/inline" {
-		t.Errorf("CWD = %q, want %q", launch.CWD, "/work/inline")
-	}
-	if launch.ParentPID != 42 {
-		t.Errorf("ParentPID = %d, want 42", launch.ParentPID)
+	t.Setenv(provider.OpenCodeDBEnv, dbPath)
+}
+
+func TestOpencodeHook_SessionStart_SubagentWithInlineParentIsRefused(t *testing.T) {
+	setupOpencodeHookEnv(t, "")
+	launches := captureSpawns(t)
+
+	runSessionStart(t, provider.NameOpencode,
+		[]byte(`{"session_id":"ses_child","cwd":"/work","parent_id":"ses_root"}`))
+	if len(*launches) != 0 {
+		t.Errorf("OpenCode subagent session must not spawn a daemon, got %+v", *launches)
 	}
 }
 
-// TestBuildOpencodeLaunchArgsResolvesFromDB asserts the resume path: with
-// an empty cwd, the handler reads directory + parent_id from the
-// OpenCode SQLite DB and stamps them into the launch input.
-func TestBuildOpencodeLaunchArgsResolvesFromDB(t *testing.T) {
-	const sid = "ses_resume_lookup"
-	const dir = "/work/resumed"
+func TestOpencodeHook_SessionStart_ResumedSubagentRefusedViaDB(t *testing.T) {
+	const root, child = "ses_root_resume", "ses_child_resume"
 	b := opencodetest.NewDB(t)
-	b.AddSessionWithDir(sid, "", dir)
-	t.Setenv(provider.OpenCodeDBEnv, b.Path())
-
-	in := []byte(`{"session_id":"` + sid + `","cwd":"","parent_pid":99}`)
-	launch, err := buildOpencodeLaunchArgs(bytes.NewReader(in))
-	if err != nil {
-		t.Fatalf("buildOpencodeLaunchArgs: %v", err)
-	}
-	if launch.CWD != dir {
-		t.Errorf("CWD = %q, want %q (resolved from DB)", launch.CWD, dir)
-	}
-	if launch.SessionParentID != "" {
-		t.Errorf("SessionParentID = %q, want \"\" for root session", launch.SessionParentID)
-	}
-	if launch.ParentPID != 99 {
-		t.Errorf("ParentPID = %d, want 99 (from input)", launch.ParentPID)
-	}
-}
-
-// TestBuildOpencodeLaunchArgsResolvesParentIDForSubagent asserts the
-// resume path surfaces the SessionParentID so ShouldSpawnForInput can
-// later refuse the spawn for a subagent.
-func TestBuildOpencodeLaunchArgsResolvesParentIDForSubagent(t *testing.T) {
-	const root = "ses_root_for_resume"
-	const child = "ses_child_for_resume"
-	b := opencodetest.NewDB(t)
-	b.AddSessionWithDir(root, "", "/work/parent")
+	b.AddSessionWithDir(root, "", "/work/root")
 	b.AddSessionWithDir(child, root, "/work/child")
-	t.Setenv(provider.OpenCodeDBEnv, b.Path())
+	setupOpencodeHookEnv(t, b.Path())
+	launches := captureSpawns(t)
 
-	in := []byte(`{"session_id":"` + child + `","cwd":""}`)
-	launch, err := buildOpencodeLaunchArgs(bytes.NewReader(in))
-	if err != nil {
-		t.Fatalf("buildOpencodeLaunchArgs: %v", err)
-	}
-	if launch.SessionParentID != root {
-		t.Errorf("SessionParentID = %q, want %q (resolved from DB)", launch.SessionParentID, root)
+	// Reconcile events carry no cwd or parent; the parent comes from the DB.
+	runSessionStart(t, provider.NameOpencode, []byte(`{"session_id":"`+child+`","cwd":""}`))
+	if len(*launches) != 0 {
+		t.Errorf("resumed OpenCode subagent must not spawn a daemon, got %+v", *launches)
 	}
 }
 
-// TestBuildOpencodeLaunchArgsDBErrorGraceful asserts that when the
-// SQLite DB is unreachable (path points to a missing file), the launch
-// still returns successfully with empty cwd/parent_id. Failure to
-// resolve must NOT block the spawn.
-func TestBuildOpencodeLaunchArgsDBErrorGraceful(t *testing.T) {
-	t.Setenv(provider.OpenCodeDBEnv, filepath.Join(t.TempDir(), "nonexistent.db"))
+func TestOpencodeHook_SessionStart_ResumedRootGetsCWDFromDB(t *testing.T) {
+	const root = "ses_root_cwd"
+	b := opencodetest.NewDB(t)
+	b.AddSessionWithDir(root, "", "/work/from-db")
+	setupOpencodeHookEnv(t, b.Path())
+	launches := captureSpawns(t)
 
-	in := []byte(`{"session_id":"ses_nodb","cwd":""}`)
-	launch, err := buildOpencodeLaunchArgs(bytes.NewReader(in))
-	if err != nil {
-		t.Fatalf("buildOpencodeLaunchArgs returned error; resume must degrade gracefully: %v", err)
+	runSessionStart(t, provider.NameOpencode, []byte(`{"session_id":"`+root+`","cwd":""}`))
+	if len(*launches) != 1 {
+		t.Fatalf("resumed OpenCode root must spawn one daemon, got %d", len(*launches))
 	}
-	if launch.CWD != "" {
-		t.Errorf("CWD = %q, want \"\" (DB missing)", launch.CWD)
+	got := (*launches)[0]
+	if got.CWD != "/work/from-db" || got.TranscriptPath != "" || got.Provider != provider.NameOpencode {
+		t.Errorf("launch = %+v, want provider opencode, cwd /work/from-db and no transcript_path", got)
 	}
 }
 
-// TestBuildOpencodeLaunchArgsDBNotFoundGraceful asserts that when the DB
-// exists but the session_id is absent, launch still returns successfully
-// with empty fields (no error).
-func TestBuildOpencodeLaunchArgsDBNotFoundGraceful(t *testing.T) {
-	b := opencodetest.NewDB(t) // empty DB, no rows
-	t.Setenv(provider.OpenCodeDBEnv, b.Path())
+// TestOpencodeHook_SessionStart_PayloadParentPIDReachesLaunch: a payload-
+// supplied parent PID flows through the standard builder into the launch
+// (it used to survive only via the OpenCode-only cmd bypass).
+func TestOpencodeHook_SessionStart_PayloadParentPIDReachesLaunch(t *testing.T) {
+	setupOpencodeHookEnv(t, "")
+	launches := captureSpawns(t)
 
-	in := []byte(`{"session_id":"ses_absent","cwd":""}`)
-	launch, err := buildOpencodeLaunchArgs(bytes.NewReader(in))
-	if err != nil {
-		t.Fatalf("buildOpencodeLaunchArgs: %v", err)
+	runSessionStart(t, provider.NameOpencode,
+		[]byte(`{"session_id":"ses_pid","cwd":"/work","parent_pid":424242}`))
+	if len(*launches) != 1 {
+		t.Fatalf("OpenCode root must spawn one daemon, got %d", len(*launches))
 	}
-	if launch.CWD != "" {
-		t.Errorf("CWD = %q, want \"\" (session not in DB)", launch.CWD)
+	if got := (*launches)[0].ParentPID; got != 424242 {
+		t.Errorf("launch ParentPID = %d, want the payload's 424242", got)
+	}
+}
+
+// TestClaudeHook_SessionStart_MissingTranscriptPathNoSpawn: the "transcript
+// path required" rule is a parse-time postcondition now, not a cmd check.
+func TestClaudeHook_SessionStart_MissingTranscriptPathNoSpawn(t *testing.T) {
+	setupSyncTestEnv(t)
+	launches := captureSpawns(t)
+
+	runSessionStart(t, provider.NameClaudeCode, []byte(`{"session_id":"claude-missing-path","cwd":"/work"}`))
+	if len(*launches) != 0 {
+		t.Errorf("Claude SessionStart without transcript_path must not spawn, got %+v", *launches)
+	}
+}
+
+// TestSessionStartHookStdoutIsUnchanged pins each provider's hook stdout on
+// the success and the parse-error path: Claude and Codex write their JSON
+// response, Cursor writes {}, OpenCode writes nothing.
+func TestSessionStartHookStdoutIsUnchanged(t *testing.T) {
+	const claudeOut = `{"continue":true,"stopReason":"","suppressOutput":false}` + "\n"
+	const codexOut = `{"continue":true}` + "\n"
+	const cursorOut = "{}\n"
+
+	cases := []struct {
+		name, provider string
+		setup          func(t *testing.T) []byte // returns a valid payload
+		want           string
+	}{
+		{"claude", provider.NameClaudeCode, func(t *testing.T) []byte {
+			tmpDir := setupSyncTestEnv(t)
+			b, _ := json.Marshal(map[string]string{"session_id": "claude-stdout", "transcript_path": testTranscriptPath(tmpDir), "cwd": tmpDir})
+			return b
+		}, claudeOut},
+		{"codex", provider.NameCodex, func(t *testing.T) []byte {
+			fixture, _ := setupCodexHookEnv(t)
+			root := fixture.AddRoot("root-stdout")
+			return codexHookInputJSON(t, root.ThreadUUID(), root.Path())
+		}, codexOut},
+		{"cursor", provider.NameCursor, func(t *testing.T) []byte {
+			setupCursorHookEnv(t, "cursor-stdout")
+			return cursorSessionStartJSON(t, "cursor-stdout", "/Users/jackie/dev/confab")
+		}, cursorOut},
+		{"opencode", provider.NameOpencode, func(t *testing.T) []byte {
+			setupOpencodeHookEnv(t, "")
+			return []byte(`{"session_id":"ses_stdout","cwd":"/work"}`)
+		}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+"/success", func(t *testing.T) {
+			payload := tc.setup(t)
+			launches := captureSpawns(t)
+			if got := runSessionStart(t, tc.provider, payload); got != tc.want {
+				t.Errorf("stdout = %q, want %q", got, tc.want)
+			}
+			if len(*launches) != 1 {
+				t.Errorf("valid %s payload must spawn one daemon, got %d", tc.name, len(*launches))
+			}
+		})
+		t.Run(tc.name+"/parse-error", func(t *testing.T) {
+			tc.setup(t)
+			launches := captureSpawns(t)
+			if got := runSessionStart(t, tc.provider, []byte("not json")); got != tc.want {
+				t.Errorf("stdout = %q, want %q", got, tc.want)
+			}
+			if len(*launches) != 0 {
+				t.Errorf("malformed %s payload must not spawn, got %d", tc.name, len(*launches))
+			}
+		})
 	}
 }

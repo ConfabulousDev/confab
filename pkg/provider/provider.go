@@ -22,16 +22,32 @@ const (
 	NameCursor     = "cursor"
 )
 
-// HookInput is the provider-agnostic view of a hook payload, exposing the
-// fields used by daemon spawning and bookkeeping. Concrete shapes
-// (types.ClaudeHookInput, types.CodexHookInput) satisfy this via adapter
-// types defined in hookinput.go.
-type HookInput interface {
-	SessionID() string
-	TranscriptPath() string
-	CWD() string
-	HookEventName() string
-	ParentPID() int
+// SessionStart is the provider-normalized view of a session-start hook
+// payload, returned by Provider.ParseSessionHook and read by the spawn gate
+// (Provider.ShouldSpawnForInput).
+//
+// Its JSON tags are the wire contract with the --bg-daemon child process:
+// cmd.daemonLaunchInput embeds this struct and is marshalled verbatim. Never
+// rename or retag a field; the launch JSON is pinned by cmd's golden test
+// (spawn_wire_test.go) because an old hook binary can spawn a new daemon
+// binary after an auto-update, and vice versa.
+type SessionStart struct {
+	ExternalID string `json:"external_id"`
+	// TranscriptPath is non-empty and validated for the file-based providers
+	// (Claude, Codex, Cursor): their ParseSessionHook returns a usable path or
+	// an error. OpenCode has no transcript file, so it is always "".
+	TranscriptPath string `json:"transcript_path"`
+	CWD            string `json:"cwd"`
+	// ParentPID is a payload-authoritative OS process id of the agent (only
+	// OpenCode's plugin sends one). 0 means cmd walks the process tree.
+	ParentPID int `json:"parent_pid,omitempty"`
+	// SessionParentID is the provider session's parent session id (OpenCode
+	// subagents only); Opencode.ShouldSpawnForInput refuses a non-empty one.
+	// Distinct from ParentPID, which is an OS process id.
+	SessionParentID string `json:"session_parent_id,omitempty"`
+	// Model is the session-constant LLM model name, set only by Cursor (its
+	// JSONL carries none). The daemon stamps it onto chunk metadata (spm9).
+	Model string `json:"model,omitempty"`
 }
 
 // TranscriptRegistrar is the minimal surface InitTranscript sees on the
@@ -179,8 +195,10 @@ type Provider interface {
 	SupportsCommitLinking() bool
 
 	// ParseSessionHook reads a SessionStart-style hook payload from r and
-	// returns the provider-agnostic view.
-	ParseSessionHook(r io.Reader) (HookInput, error)
+	// returns the provider-normalized SessionStart. File-based providers
+	// return a validated, non-empty TranscriptPath or an error; OpenCode
+	// fills cwd/parent from its SQLite DB when the payload lacks them.
+	ParseSessionHook(r io.Reader) (SessionStart, error)
 
 	InstallHooks() (string, error)
 	UninstallHooks() (string, error)
@@ -198,9 +216,11 @@ type Provider interface {
 	WalkUpToRoot(sessionID string) (rootID, rootPath string, err error)
 
 	// ShouldSpawnForInput is the per-provider gate on whether a fresh
-	// SessionStart should result in a daemon. Codex returns false for
-	// subagent rollouts; Claude is always true.
-	ShouldSpawnForInput(in HookInput) bool
+	// SessionStart should result in a daemon. cmd calls it after any
+	// WalkUpToRoot rewrite. Codex returns false for subagent rollouts,
+	// OpenCode for sessions with a SessionParentID; Claude and Cursor are
+	// always true.
+	ShouldSpawnForInput(in SessionStart) bool
 
 	// WriteHookResponse writes a hook response payload to w. The response
 	// shape is provider-specific but the (continue, suppressOutput,

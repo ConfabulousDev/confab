@@ -554,21 +554,20 @@ func TestCursorSanitizeWorkspaceRoot(t *testing.T) {
 func TestCursorParseSessionHook_DerivesTranscriptPath(t *testing.T) {
 	t.Setenv(CursorStateDirEnv, "/custom/cursor")
 	const id = "124c525a-aaaa-bbbb-cccc-000000000001"
-	input := `{"session_id":"` + id + `","conversation_id":"` + id + `","hook_event_name":"sessionStart","workspace_roots":["/Users/jackie/dev/confab"],"transcript_path":null}`
+	input := `{"session_id":"` + id + `","conversation_id":"` + id + `","hook_event_name":"sessionStart","model":"claude-4.5-sonnet","workspace_roots":["/Users/jackie/dev/confab","/second"],"transcript_path":null}`
 
-	hi, err := (Cursor{}).ParseSessionHook(strings.NewReader(input))
+	got, err := (Cursor{}).ParseSessionHook(strings.NewReader(input))
 	if err != nil {
 		t.Fatalf("ParseSessionHook: %v", err)
 	}
-	if hi.SessionID() != id {
-		t.Errorf("SessionID() = %q, want %q", hi.SessionID(), id)
+	want := SessionStart{
+		ExternalID:     id,
+		TranscriptPath: filepath.Join("/custom/cursor", "projects", "Users-jackie-dev-confab", "agent-transcripts", id, id+".jsonl"),
+		CWD:            "/Users/jackie/dev/confab", // workspace_roots[0]
+		Model:          "claude-4.5-sonnet",
 	}
-	want := filepath.Join("/custom/cursor", "projects", "Users-jackie-dev-confab", "agent-transcripts", id, id+".jsonl")
-	if hi.TranscriptPath() != want {
-		t.Errorf("TranscriptPath() = %q, want derived %q", hi.TranscriptPath(), want)
-	}
-	if hi.HookEventName() != "sessionStart" {
-		t.Errorf("HookEventName() = %q", hi.HookEventName())
+	if got != want {
+		t.Errorf("ParseSessionHook() = %+v, want %+v", got, want)
 	}
 }
 
@@ -578,12 +577,16 @@ func TestCursorParseSessionHook_KeepsExplicitTranscriptPath(t *testing.T) {
 	const id = "124c525a-aaaa-bbbb-cccc-000000000001"
 	explicit := "/custom/cursor/projects/Users-jackie-dev-confab/agent-transcripts/" + id + "/" + id + ".jsonl"
 	input := `{"session_id":"` + id + `","transcript_path":"` + explicit + `"}`
-	hi, err := (Cursor{}).ParseSessionHook(strings.NewReader(input))
+	got, err := (Cursor{}).ParseSessionHook(strings.NewReader(input))
 	if err != nil {
 		t.Fatalf("ParseSessionHook: %v", err)
 	}
-	if hi.TranscriptPath() != explicit {
-		t.Errorf("TranscriptPath() = %q, want %q", hi.TranscriptPath(), explicit)
+	if got.TranscriptPath != explicit {
+		t.Errorf("TranscriptPath = %q, want %q", got.TranscriptPath, explicit)
+	}
+	// No workspace_roots: CWD stays empty rather than inventing one.
+	if got.CWD != "" {
+		t.Errorf("CWD = %q, want \"\" without workspace_roots", got.CWD)
 	}
 }
 
@@ -615,7 +618,7 @@ func TestCursorParseSessionHook_RejectsInvalidTranscriptPath(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			hi, err := (Cursor{}).ParseSessionHook(strings.NewReader(tc.payload))
 			if err == nil {
-				t.Fatalf("ParseSessionHook must reject %s, got path %q", tc.name, hi.TranscriptPath())
+				t.Fatalf("ParseSessionHook must reject %s, got path %q", tc.name, hi.TranscriptPath)
 			}
 			if !strings.Contains(err.Error(), tc.wantErr) {
 				t.Errorf("ParseSessionHook error = %q, want it to contain %q", err, tc.wantErr)

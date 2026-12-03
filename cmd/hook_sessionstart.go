@@ -83,15 +83,9 @@ func sessionStartFromReader(r io.Reader, w io.Writer) error {
 
 	fmt.Fprintf(os.Stderr, "=== Confabulous Code: Starting %s Sync Daemon ===\n\n", p.Name())
 
-	// OpenCode is different: the TS plugin pipes JSON via stdin, so
-	// ParseSessionHook reads the JSON payload from r. For Claude/Codex,
-	// the same stdin-based pattern is used by the native hook system.
-	var launch *daemonLaunchInput
-	if p.Name() == provider.NameOpencode {
-		launch, err = buildOpencodeLaunchArgs(r)
-	} else {
-		launch, err = buildStandardLaunchArgs(p, r)
-	}
+	// Every provider reads its payload from stdin: Claude/Codex/Cursor via
+	// their native hook systems, OpenCode via the TS plugin.
+	launch, err := buildStandardLaunchArgs(p, r)
 	// Refresh the skills even when the input is unusable: the refresh only
 	// needs the session's config dir, which defaults when it can't be derived.
 	configDir := ""
@@ -139,31 +133,19 @@ func refreshSkills(providerName, configDir string) {
 	}
 }
 
-// buildStandardLaunchArgs reads hook input from stdin for the file-based
-// providers (Claude/Codex/Cursor), resolving subagent rollouts to roots when
-// applicable. ParseSessionHook validates the transcript path. Shared by
-// SessionStart and Claude's UserPromptSubmit so both spawn paths validate
-// identically (kata zeqq).
+// buildStandardLaunchArgs parses the session-start payload with the
+// provider's ParseSessionHook (which validates the transcript path for the
+// file-based providers and resolves OpenCode's cwd/parent from its DB),
+// resolves subagent rollouts to roots when applicable, and derives the
+// config dir. Shared by every provider's SessionStart and by Claude's
+// UserPromptSubmit so all spawn paths validate identically (kata zeqq, sw2j).
 func buildStandardLaunchArgs(p provider.Provider, r io.Reader) (*daemonLaunchInput, error) {
-	in, err := p.ParseSessionHook(r)
+	ss, err := p.ParseSessionHook(r)
 	if err != nil {
 		return nil, err
 	}
 
-	launch := &daemonLaunchInput{
-		Provider:       p.Name(),
-		ExternalID:     in.SessionID(),
-		TranscriptPath: in.TranscriptPath(),
-		CWD:            in.CWD(),
-	}
-
-	// Cursor's only model signal is the sessionStart payload (its JSONL carries
-	// none). Read it via an optional type-assert so the shared HookInput surface
-	// stays minimal (mirrors Opencode's SessionParentID()). Empty for providers
-	// without a Model() accessor.
-	if m, ok := in.(interface{ Model() string }); ok {
-		launch.Model = m.Model()
-	}
+	launch := &daemonLaunchInput{Provider: p.Name(), SessionStart: ss}
 
 	if launch.ExternalID != "" {
 		rootID, rootPath, _ := p.WalkUpToRoot(launch.ExternalID)
@@ -217,66 +199,6 @@ func uploadConfigForHook(p provider.Provider, transcriptPath string) (*config.Up
 	// config — no special case needed.
 	dir := configDirForHook(p.Name(), transcriptPath)
 	return config.GetUploadConfigFor(provider.BindingFor(p, dir))
-}
-
-// buildOpencodeLaunchArgs reads the JSON payload piped from the TS plugin.
-// The plugin constructs an OpenCodeHookInput with session_id, cwd, and
-// optional parent_id + parent_pid — no transcript path since OpenCode data
-// lives in the local SQLite DB, which the daemon resolves itself.
-//
-// CF-549: session.created carries cwd + parent_id inline (fast path).
-// Reconcile events (session.status/updated/compacted/error) carry only
-// session_id, so resolve cwd + parent_id from the SQLite DB. A DB
-// resolution failure is non-fatal: empty cwd just means we lose the
-// git-info-from-cwd fallback; empty parent_id is the correct root default.
-func buildOpencodeLaunchArgs(r io.Reader) (*daemonLaunchInput, error) {
-	p := provider.Opencode{}
-	in, err := p.ReadSessionHookInput(r)
-	if err != nil {
-		return nil, err
-	}
-
-	launch := &daemonLaunchInput{
-		Provider:        p.Name(),
-		ExternalID:      in.SessionID,
-		CWD:             in.CWD,
-		SessionParentID: in.ParentID,
-		ParentPID:       in.ParentPID,
-	}
-
-	if launch.CWD == "" {
-		cwd, parentID, lookupErr := resolveOpencodeSessionInfo(in.SessionID)
-		if lookupErr != nil {
-			logger.Warn("Failed to resolve OpenCode session info for %s: %v; using defaults",
-				in.SessionID, lookupErr)
-		} else {
-			launch.CWD = cwd
-			// Preserve inline parent_id when set: the DB read can return ""
-			// for sql.ErrNoRows (row not yet committed), and we must not
-			// clobber a plugin-supplied parent into root status, which
-			// would let ShouldSpawnForInput spawn a daemon for a subagent.
-			if launch.SessionParentID == "" {
-				launch.SessionParentID = parentID
-			}
-		}
-	}
-
-	return launch, nil
-}
-
-// resolveOpencodeSessionInfo reads directory + parent_id from the OpenCode
-// SQLite DB with a tight 2s context bound. This blocks the interactive
-// SessionStart hook, so we'd rather fall back to empty defaults than
-// visibly stall opencode under DB contention.
-func resolveOpencodeSessionInfo(sessionID string) (cwd, parentID string, _ error) {
-	dbPath, err := provider.OpenCodeDBPath()
-	if err != nil {
-		return "", "", fmt.Errorf("resolve db path: %w", err)
-	}
-	reader := provider.NewOpenCodeDBReader(dbPath)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return reader.ReadSessionInfo(ctx, sessionID)
 }
 
 // parseSyncEnvConfig reads sync configuration from environment variables.

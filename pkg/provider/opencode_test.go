@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ConfabulousDev/confab/pkg/logger"
+	"github.com/ConfabulousDev/confab/pkg/opencodetest"
 	"github.com/ConfabulousDev/confab/pkg/types"
 )
 
@@ -98,20 +99,141 @@ func TestOpencodeReadSessionHookInput_SetsParentPID(t *testing.T) {
 	}
 }
 
-func TestOpencodeParseSessionHook(t *testing.T) {
-	input := `{"session_id":"test-parse","cwd":"/work"}`
-	hookInput, err := (Opencode{}).ParseSessionHook(strings.NewReader(input))
+// --- ParseSessionHook (the OpenCode session-start enrichment) ---------------
+
+// parseOpencodeHook runs Opencode.ParseSessionHook on payload with logging
+// captured, returning the result and the log contents.
+func parseOpencodeHook(t *testing.T, payload string) (SessionStart, string, error) {
+	t.Helper()
+	logDir := logger.SetupForTesting(t)
+	got, err := (Opencode{}).ParseSessionHook(strings.NewReader(payload))
+	logBytes, _ := os.ReadFile(filepath.Join(logDir, "confab.log"))
+	return got, string(logBytes), err
+}
+
+func TestOpencodeParseSessionHookRejectsInvalidInput(t *testing.T) {
+	for name, payload := range map[string]string{
+		"missing session_id": `{"cwd":"/work"}`,
+		"invalid JSON":       `not-json`,
+		"empty input":        ``,
+		"path traversal id":  `{"session_id":"../../evil","cwd":"/work"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := (Opencode{}).ParseSessionHook(strings.NewReader(payload)); err == nil {
+				t.Fatalf("ParseSessionHook must reject %s, got %+v", name, got)
+			}
+		})
+	}
+}
+
+// TestOpencodeParseSessionHookUsesInlineFieldsWithoutDB is the fast path:
+// session.created carries cwd, parent_id and parent_pid inline, so no SQLite
+// lookup runs. The DB env points at a missing file; touching it would log a
+// resolve-failure Warn.
+func TestOpencodeParseSessionHookUsesInlineFieldsWithoutDB(t *testing.T) {
+	t.Setenv(OpenCodeDBEnv, filepath.Join(t.TempDir(), "should-not-be-read.db"))
+
+	got, logOut, err := parseOpencodeHook(t,
+		`{"session_id":"ses_inline","cwd":"/work/inline","parent_pid":42,"parent_id":"ses_parent"}`)
 	if err != nil {
 		t.Fatalf("ParseSessionHook: %v", err)
 	}
-	if hookInput.SessionID() != "test-parse" {
-		t.Errorf("SessionID() = %q, want %q", hookInput.SessionID(), "test-parse")
+	want := SessionStart{ExternalID: "ses_inline", CWD: "/work/inline", ParentPID: 42, SessionParentID: "ses_parent"}
+	if got != want {
+		t.Errorf("ParseSessionHook() = %+v, want %+v (TranscriptPath stays empty for OpenCode)", got, want)
 	}
-	if hookInput.TranscriptPath() != "" {
-		t.Errorf("TranscriptPath() = %q, want \"\"", hookInput.TranscriptPath())
+	if strings.Contains(logOut, "Failed to resolve OpenCode session info") {
+		t.Errorf("inline cwd must not trigger a DB lookup; log: %s", logOut)
 	}
-	if hookInput.CWD() != "/work" {
-		t.Errorf("CWD() = %q, want %q", hookInput.CWD(), "/work")
+}
+
+// TestOpencodeParseSessionHookResolvesCWDFromDB is the resume path: reconcile
+// events send cwd "", so ParseSessionHook reads directory from the SQLite DB.
+// The payload's parent_pid still flows through.
+func TestOpencodeParseSessionHookResolvesCWDFromDB(t *testing.T) {
+	const sid = "ses_resume_lookup"
+	b := opencodetest.NewDB(t)
+	b.AddSessionWithDir(sid, "", "/work/resumed")
+	t.Setenv(OpenCodeDBEnv, b.Path())
+
+	got, _, err := parseOpencodeHook(t, `{"session_id":"`+sid+`","cwd":"","parent_pid":99}`)
+	if err != nil {
+		t.Fatalf("ParseSessionHook: %v", err)
+	}
+	want := SessionStart{ExternalID: sid, CWD: "/work/resumed", ParentPID: 99}
+	if got != want {
+		t.Errorf("ParseSessionHook() = %+v, want %+v (cwd resolved from DB, root has no parent)", got, want)
+	}
+}
+
+// TestOpencodeParseSessionHookResolvesParentIDFromDB: a resumed subagent's
+// parent comes from the DB, so the spawn gate can refuse it.
+func TestOpencodeParseSessionHookResolvesParentIDFromDB(t *testing.T) {
+	const root, child = "ses_root_for_resume", "ses_child_for_resume"
+	b := opencodetest.NewDB(t)
+	b.AddSessionWithDir(root, "", "/work/parent")
+	b.AddSessionWithDir(child, root, "/work/child")
+	t.Setenv(OpenCodeDBEnv, b.Path())
+
+	got, _, err := parseOpencodeHook(t, `{"session_id":"`+child+`","cwd":""}`)
+	if err != nil {
+		t.Fatalf("ParseSessionHook: %v", err)
+	}
+	if got.SessionParentID != root || got.CWD != "/work/child" {
+		t.Errorf("ParseSessionHook() = %+v, want SessionParentID %q and CWD /work/child (from DB)", got, root)
+	}
+}
+
+// TestOpencodeParseSessionHookDBErrorFallsBackToDefaults: an unreachable DB is
+// never a parse error. The lookup failure is a Warn and the defaults (empty
+// cwd, root) stand, so the spawn is not blocked.
+func TestOpencodeParseSessionHookDBErrorFallsBackToDefaults(t *testing.T) {
+	t.Setenv(OpenCodeDBEnv, filepath.Join(t.TempDir(), "nonexistent.db"))
+
+	got, logOut, err := parseOpencodeHook(t, `{"session_id":"ses_nodb","cwd":""}`)
+	if err != nil {
+		t.Fatalf("ParseSessionHook returned error; resume must degrade gracefully: %v", err)
+	}
+	if want := (SessionStart{ExternalID: "ses_nodb"}); got != want {
+		t.Errorf("ParseSessionHook() = %+v, want defaults %+v", got, want)
+	}
+	if !strings.Contains(logOut, "WARN") || !strings.Contains(logOut, "Failed to resolve OpenCode session info for ses_nodb") {
+		t.Errorf("DB failure must log a resolve Warn; log: %s", logOut)
+	}
+}
+
+// TestOpencodeParseSessionHookRowMissingKeepsDefaults: the DB exists but has
+// no row yet; the result keeps empty defaults with no error.
+func TestOpencodeParseSessionHookRowMissingKeepsDefaults(t *testing.T) {
+	b := opencodetest.NewDB(t) // empty DB, no rows
+	t.Setenv(OpenCodeDBEnv, b.Path())
+
+	got, _, err := parseOpencodeHook(t, `{"session_id":"ses_absent","cwd":""}`)
+	if err != nil {
+		t.Fatalf("ParseSessionHook: %v", err)
+	}
+	if want := (SessionStart{ExternalID: "ses_absent"}); got != want {
+		t.Errorf("ParseSessionHook() = %+v, want %+v (session not in DB)", got, want)
+	}
+}
+
+// TestOpencodeParseSessionHookRowMissingPreservesInlineParent: the DB returns
+// "" parent for a row not yet committed (sql.ErrNoRows). That must not clobber
+// a plugin-supplied parent_id into root status, which would let the gate spawn
+// a daemon for a subagent.
+func TestOpencodeParseSessionHookRowMissingPreservesInlineParent(t *testing.T) {
+	b := opencodetest.NewDB(t) // empty DB, no rows
+	t.Setenv(OpenCodeDBEnv, b.Path())
+
+	got, _, err := parseOpencodeHook(t, `{"session_id":"ses_child_uncommitted","cwd":"","parent_id":"ses_root"}`)
+	if err != nil {
+		t.Fatalf("ParseSessionHook: %v", err)
+	}
+	if got.SessionParentID != "ses_root" {
+		t.Errorf("SessionParentID = %q, want inline %q preserved", got.SessionParentID, "ses_root")
+	}
+	if (Opencode{}).ShouldSpawnForInput(got) {
+		t.Error("subagent with an inline parent must still be refused after an empty DB read")
 	}
 }
 

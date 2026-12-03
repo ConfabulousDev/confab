@@ -30,9 +30,11 @@ func TestMaybeSpawnDaemon(t *testing.T) {
 		}
 
 		launch := &daemonLaunchInput{
-			ExternalID:     "new-session-1234-1234-1234-123456789abc",
-			TranscriptPath: filepath.Join(tmpDir, "transcript.jsonl"),
-			CWD:            tmpDir,
+			SessionStart: provider.SessionStart{
+				ExternalID:     "new-session-1234-1234-1234-123456789abc",
+				TranscriptPath: filepath.Join(tmpDir, "transcript.jsonl"),
+				CWD:            tmpDir,
+			},
 		}
 
 		spawned, err := maybeSpawnDaemon(provider.ClaudeCode{}, launch)
@@ -66,9 +68,11 @@ func TestMaybeSpawnDaemon(t *testing.T) {
 		createFakeDaemonState(t, tmpDir, sessionID, os.Getpid())
 
 		launch := &daemonLaunchInput{
-			ExternalID:     sessionID,
-			TranscriptPath: filepath.Join(tmpDir, "transcript.jsonl"),
-			CWD:            tmpDir,
+			SessionStart: provider.SessionStart{
+				ExternalID:     sessionID,
+				TranscriptPath: filepath.Join(tmpDir, "transcript.jsonl"),
+				CWD:            tmpDir,
+			},
 		}
 
 		spawned, err := maybeSpawnDaemon(provider.ClaudeCode{}, launch)
@@ -99,9 +103,11 @@ func TestMaybeSpawnDaemon(t *testing.T) {
 		createFakeDaemonState(t, tmpDir, sessionID, 0)
 
 		launch := &daemonLaunchInput{
-			ExternalID:     sessionID,
-			TranscriptPath: filepath.Join(tmpDir, "transcript.jsonl"),
-			CWD:            tmpDir,
+			SessionStart: provider.SessionStart{
+				ExternalID:     sessionID,
+				TranscriptPath: filepath.Join(tmpDir, "transcript.jsonl"),
+				CWD:            tmpDir,
+			},
 		}
 
 		spawned, err := maybeSpawnDaemon(provider.ClaudeCode{}, launch)
@@ -127,10 +133,12 @@ func TestMaybeSpawnDaemon(t *testing.T) {
 		}
 
 		launch := &daemonLaunchInput{
-			ExternalID:     "parent-pid-test-1234-1234-123456789abc",
-			TranscriptPath: "/tmp/transcript.jsonl",
-			CWD:            "/tmp",
-			ParentPID:      0, // Initially unset
+			SessionStart: provider.SessionStart{
+				ExternalID:     "parent-pid-test-1234-1234-123456789abc",
+				TranscriptPath: "/tmp/transcript.jsonl",
+				CWD:            "/tmp",
+				ParentPID:      0, // Initially unset
+			},
 		}
 
 		_, err := maybeSpawnDaemon(provider.ClaudeCode{}, launch)
@@ -148,29 +156,6 @@ func TestMaybeSpawnDaemon(t *testing.T) {
 		}
 		if captured.Provider != provider.NameClaudeCode {
 			t.Errorf("expected Provider=%q on captured launch, got %q", provider.NameClaudeCode, captured.Provider)
-		}
-	})
-
-	t.Run("fails when transcript_path is missing", func(t *testing.T) {
-		setupSyncTestEnv(t)
-
-		spawnDaemonFunc = func(launch *daemonLaunchInput) error {
-			t.Error("should not call spawnDaemonFunc when transcript_path is missing")
-			return nil
-		}
-
-		launch := &daemonLaunchInput{
-			ExternalID:     "missing-path-1234-1234-123456789abc",
-			TranscriptPath: "", // Missing!
-			CWD:            "/tmp",
-		}
-
-		spawned, err := maybeSpawnDaemon(provider.ClaudeCode{}, launch)
-		if err == nil {
-			t.Error("expected error when transcript_path is missing")
-		}
-		if spawned {
-			t.Error("expected spawned=false when transcript_path is missing")
 		}
 	})
 }
@@ -194,9 +179,11 @@ func TestMaybeSpawnDaemonCodex(t *testing.T) {
 		rolloutPath := writeCodexTestRollout(t, tmpDir, sessionID, `"thread_source":"user","cwd":"/work/user"`)
 
 		spawned, err := maybeSpawnDaemon(provider.Codex{}, &daemonLaunchInput{
-			ExternalID:     sessionID,
-			TranscriptPath: rolloutPath,
-			CWD:            "/work/user",
+			SessionStart: provider.SessionStart{
+				ExternalID:     sessionID,
+				TranscriptPath: rolloutPath,
+				CWD:            "/work/user",
+			},
 		})
 		if err != nil {
 			t.Fatalf("maybeSpawnDaemon (Codex) failed: %v", err)
@@ -232,9 +219,11 @@ func TestMaybeSpawnDaemonCodex(t *testing.T) {
 		}
 
 		spawned, err := maybeSpawnDaemon(provider.Codex{}, &daemonLaunchInput{
-			ExternalID:     sessionID,
-			TranscriptPath: rolloutPath,
-			CWD:            "/work/user",
+			SessionStart: provider.SessionStart{
+				ExternalID:     sessionID,
+				TranscriptPath: rolloutPath,
+				CWD:            "/work/user",
+			},
 		})
 		if err != nil {
 			t.Fatalf("maybeSpawnDaemon (Codex) failed: %v", err)
@@ -262,9 +251,11 @@ func TestMaybeSpawnDaemonCodex(t *testing.T) {
 		}
 
 		spawned, err := maybeSpawnDaemon(provider.Codex{}, &daemonLaunchInput{
-			ExternalID:     sessionID,
-			TranscriptPath: rolloutPath,
-			CWD:            "/work/user",
+			SessionStart: provider.SessionStart{
+				ExternalID:     sessionID,
+				TranscriptPath: rolloutPath,
+				CWD:            "/work/user",
+			},
 		})
 		if err != nil {
 			t.Fatalf("maybeSpawnDaemon (Codex) failed: %v", err)
@@ -286,9 +277,11 @@ func TestMaybeSpawnDaemonCodex(t *testing.T) {
 		rolloutPath := writeCodexTestRollout(t, tmpDir, sessionID, `"thread_source":"subagent","cwd":"/work/agent","agent_role":"reviewer"`)
 
 		spawned, err := maybeSpawnDaemon(provider.Codex{}, &daemonLaunchInput{
-			ExternalID:     sessionID,
-			TranscriptPath: rolloutPath,
-			CWD:            "/work/agent",
+			SessionStart: provider.SessionStart{
+				ExternalID:     sessionID,
+				TranscriptPath: rolloutPath,
+				CWD:            "/work/agent",
+			},
 		})
 		if err != nil {
 			t.Fatalf("maybeSpawnDaemon (Codex) failed: %v", err)
@@ -311,35 +304,17 @@ func TestMaybeSpawnDaemonCodex(t *testing.T) {
 		rolloutPath := codexTestRolloutPath(tmpDir, sessionID)
 
 		spawned, err := maybeSpawnDaemon(provider.Codex{}, &daemonLaunchInput{
-			ExternalID:     sessionID,
-			TranscriptPath: rolloutPath,
-			CWD:            "/work/user",
+			SessionStart: provider.SessionStart{
+				ExternalID:     sessionID,
+				TranscriptPath: rolloutPath,
+				CWD:            "/work/user",
+			},
 		})
 		if err != nil {
 			t.Fatalf("maybeSpawnDaemon (Codex) failed: %v", err)
 		}
 		if !spawned || !spawnCalled {
 			t.Fatal("expected missing fresh rollout file to allow spawn")
-		}
-	})
-
-	t.Run("fails when transcript path is missing", func(t *testing.T) {
-		setupCodexSyncTestEnv(t)
-
-		spawnDaemonFunc = func(launch *daemonLaunchInput) error {
-			t.Fatal("should not spawn when transcript_path is missing")
-			return nil
-		}
-
-		spawned, err := maybeSpawnDaemon(provider.Codex{}, &daemonLaunchInput{
-			ExternalID: "66666666-6666-6666-6666-666666666666",
-			CWD:        "/work/user",
-		})
-		if err == nil {
-			t.Fatal("expected missing transcript path error")
-		}
-		if spawned {
-			t.Fatal("expected spawned=false when transcript path is missing")
 		}
 	})
 }
@@ -620,8 +595,10 @@ func TestMaybeSpawnDaemonOpencode(t *testing.T) {
 		sessionID := "oc-session-1234-1234-1234-123456789abc"
 
 		spawned, err := maybeSpawnDaemon(provider.Opencode{}, &daemonLaunchInput{
-			ExternalID: sessionID,
-			CWD:        "/work/opencode",
+			SessionStart: provider.SessionStart{
+				ExternalID: sessionID,
+				CWD:        "/work/opencode",
+			},
 		})
 		if err != nil {
 			t.Fatalf("maybeSpawnDaemon (Opencode) failed: %v", err)
@@ -656,34 +633,16 @@ func TestMaybeSpawnDaemonOpencode(t *testing.T) {
 		}
 
 		spawned, err := maybeSpawnDaemon(provider.Opencode{}, &daemonLaunchInput{
-			ExternalID: sessionID,
-			CWD:        "/work/opencode",
+			SessionStart: provider.SessionStart{
+				ExternalID: sessionID,
+				CWD:        "/work/opencode",
+			},
 		})
 		if err != nil {
 			t.Fatalf("maybeSpawnDaemon (Opencode) failed: %v", err)
 		}
 		if spawned {
 			t.Fatal("expected spawned=false when daemon is already running")
-		}
-	})
-
-	t.Run("non-opencode provider with empty transcript_path is rejected", func(t *testing.T) {
-		setupSyncTestEnv(t)
-
-		spawnDaemonFunc = func(launch *daemonLaunchInput) error {
-			t.Fatal("should not spawn when transcript_path is missing for Claude")
-			return nil
-		}
-
-		spawned, err := maybeSpawnDaemon(provider.ClaudeCode{}, &daemonLaunchInput{
-			ExternalID: "claude-session-missing",
-			CWD:        "/work",
-		})
-		if err == nil {
-			t.Fatal("expected error when transcript_path is missing for non-opencode provider")
-		}
-		if spawned {
-			t.Fatal("expected spawned=false when transcript_path is missing")
 		}
 	})
 
@@ -704,8 +663,10 @@ func TestMaybeSpawnDaemonOpencode(t *testing.T) {
 		}
 
 		spawned, err := maybeSpawnDaemon(provider.Opencode{}, &daemonLaunchInput{
-			ExternalID: sessionID,
-			CWD:        "/work/opencode",
+			SessionStart: provider.SessionStart{
+				ExternalID: sessionID,
+				CWD:        "/work/opencode",
+			},
 		})
 		if err != nil {
 			t.Fatalf("maybeSpawnDaemon (Opencode) failed: %v", err)
@@ -787,9 +748,11 @@ func TestMaybeSpawnDaemonUsesPluginParentPID(t *testing.T) {
 	const pluginPID = 424242 // distinctive — must not match any walk result
 
 	launch := &daemonLaunchInput{
-		ExternalID: "ses_with_plugin_pid",
-		CWD:        "/work/opencode",
-		ParentPID:  pluginPID,
+		SessionStart: provider.SessionStart{
+			ExternalID: "ses_with_plugin_pid",
+			CWD:        "/work/opencode",
+			ParentPID:  pluginPID,
+		},
 	}
 	if _, err := maybeSpawnDaemon(provider.Opencode{}, launch); err != nil {
 		t.Fatalf("maybeSpawnDaemon: %v", err)
@@ -819,14 +782,16 @@ func TestMaybeSpawnDaemonFallsBackToWalkWhenParentPIDZero(t *testing.T) {
 	}
 
 	launch := &daemonLaunchInput{
-		ExternalID:     "ses_no_plugin_pid",
-		TranscriptPath: filepath.Join(t.TempDir(), "transcript.jsonl"),
-		CWD:            "/work/claude",
-		// ParentPID: 0 — emulates Claude/Codex where the regex walk is the
-		// only source. The walk may return 0 in the test environment too;
-		// the contract is just "no override of the plugin's value". We
-		// allow any value here, but it must not be 424242 (the sentinel
-		// from the previous test).
+		SessionStart: provider.SessionStart{
+			ExternalID:     "ses_no_plugin_pid",
+			TranscriptPath: filepath.Join(t.TempDir(), "transcript.jsonl"),
+			CWD:            "/work/claude",
+			// ParentPID: 0 — emulates Claude/Codex where the regex walk is the
+			// only source. The walk may return 0 in the test environment too;
+			// the contract is just "no override of the plugin's value". We
+			// allow any value here, but it must not be 424242 (the sentinel
+			// from the previous test).
+		},
 	}
 	if _, err := maybeSpawnDaemon(provider.ClaudeCode{}, launch); err != nil {
 		t.Fatalf("maybeSpawnDaemon: %v", err)
@@ -854,8 +819,10 @@ func TestMaybeSpawnDaemonCallsProviderOnAlreadyRunning(t *testing.T) {
 
 	rp := &recordingProvider{Provider: provider.Opencode{}}
 	spawned, err := maybeSpawnDaemon(rp, &daemonLaunchInput{
-		ExternalID: sessionID,
-		CWD:        "/work/opencode",
+		SessionStart: provider.SessionStart{
+			ExternalID: sessionID,
+			CWD:        "/work/opencode",
+		},
 	})
 	if err != nil {
 		t.Fatalf("maybeSpawnDaemon: %v", err)

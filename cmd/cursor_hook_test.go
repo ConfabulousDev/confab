@@ -150,6 +150,34 @@ func TestCursorHook_SessionStart_ExplicitPathOutsideProjects_NoSpawn(t *testing.
 	}
 }
 
+// TestCursorHook_SessionStart_NoWorkspaceRootNoSpawn (kata sw2j): with no
+// transcript_path and no workspace_roots there is nothing to derive a path
+// from. ParseSessionHook rejects it, so the hook logs the error, spawns
+// nothing, still writes Cursor's {} response and exits 0.
+func TestCursorHook_SessionStart_NoWorkspaceRootNoSpawn(t *testing.T) {
+	const sessionID = "cursor-start-noroot"
+	setupCursorHookEnv(t, sessionID)
+	launches := captureSpawns(t)
+
+	in, err := json.Marshal(types.CursorHookInput{SessionID: sessionID, HookEventName: "sessionStart"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	orig := hookProviderName
+	hookProviderName = provider.NameCursor
+	defer func() { hookProviderName = orig }()
+	var out bytes.Buffer
+	if err := sessionStartFromReader(bytes.NewReader(in), &out); err != nil {
+		t.Fatalf("hook must exit 0, got: %v", err)
+	}
+	if len(*launches) != 0 {
+		t.Errorf("Cursor sessionStart without a derivable transcript_path must not spawn, got %+v", *launches)
+	}
+	if out.String() != "{}\n" {
+		t.Errorf("stdout = %q, want Cursor's {} response", out.String())
+	}
+}
+
 // TestCursorHook_SessionEnd_StopsCursorDaemon confirms session-end routes to
 // StopDaemonForProvider(NameCursor, ...). The daemon state lives under the
 // cursor provider, so the Claude-only StopDaemon would never find it; the
