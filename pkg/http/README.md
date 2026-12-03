@@ -18,7 +18,7 @@ err := client.Post("/api/v1/sync/chunk", reqBody, &respBody)
 - **`NewClient(cfg, timeout)`** — Creates client with zstd encoder, TLS config, and timeout.
 - **`DoJSON(method, path, reqBody, respBody)`** — Core method: marshals JSON, optionally compresses, sends request, handles retries/errors, unmarshals response.
 - **`Get` / `Post` / `Patch`** — Convenience wrappers around `DoJSON`.
-- **`GetRawToWriter(path, w)`** — Streaming GET that writes the raw response body to `w`. Used by `confab session download` for large transcript files. Body is streamed through `io.LimitReader(maxResponseSize)`; on write error mid-stream the destination may be left partially populated, so callers should treat the output as incomplete on error.
+- **`GetRawToWriter(path, w)`** — Streaming GET that writes the raw response body to `w`. Used by `confab session download` for large transcript files. Body is streamed (never buffered) and capped at `maxStreamSize` (1GiB): a body over the cap is an error, never a silent truncation (kata wvn0). On any error the destination may be left partially populated, so callers should treat the output as incomplete on error.
 - **`SetUserAgent(ua)`** — Package-level function, must be called once at startup (from `main.go`).
 - **`BuildUserAgent(version)`** — Constructs the canonical user-agent string from a version.
 
@@ -40,7 +40,7 @@ Callers use `errors.Is(err, http.ErrUnauthorized)` to handle specific cases.
 
 **Retry only on 429.** Rate limiting is transient and retryable. Other errors (400, 500) are not retried — they indicate bugs or server issues that won't resolve by waiting. Retries use exponential backoff (1s initial, 2x multiplier, 60s max) and respect `Retry-After` headers (capped at `maxRetryAfterSeconds` = 3600s).
 
-**Bounded response reading.** Response bodies are read with `io.LimitReader` capped at `maxResponseSize` (32MB) to prevent memory exhaustion from malicious or malformed responses. Error messages include response body truncated to 256 bytes via `truncateBody()` to avoid log flooding.
+**Bounded response reading.** Response bodies are read with `io.LimitReader` capped at `maxResponseSize` (32MB) to prevent memory exhaustion from malicious or malformed responses. `GetRawToWriter` streams instead of buffering, so it uses the larger `maxStreamSize` (1GiB) and errors, rather than truncating, past it. Error messages include response body truncated to 256 bytes via `truncateBody()` to avoid log flooding.
 
 **Localhost TLS exemption.** Non-localhost URLs enforce TLS 1.2+. Localhost is exempt for local development. This is checked by hostname, not scheme.
 
@@ -58,7 +58,7 @@ Callers use `errors.Is(err, http.ErrUnauthorized)` to handle specific cases.
 - TLS 1.2+ is enforced for all non-localhost connections — do not weaken this.
 - Payloads must never be logged (privacy).
 - Retry logic must only apply to 429 responses.
-- Response bodies must always be read with a size limit (`maxResponseSize`) — never use unbounded `io.ReadAll` on HTTP responses.
+- Response bodies must always be read with a size limit (`maxResponseSize`, or `maxStreamSize` for streams) — never use unbounded `io.ReadAll` on HTTP responses. Hitting a limit must surface as an error where the caller would otherwise accept truncated data.
 - `Retry-After` values must be capped (`maxRetryAfterSeconds`) — a malicious server must not be able to make the client sleep indefinitely.
 
 ## Testing

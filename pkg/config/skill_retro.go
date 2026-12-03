@@ -90,5 +90,5 @@ transcript and any subagent transcripts):
 confab session download {{.Flags}} --output-dir <retro-dir>/raw <session-id>
 ` + "```" + `
 
-Then Read the relevant sections of the files it writes there.
+Then Read the relevant sections of the files it writes there (may be in subdirectories).
 `))

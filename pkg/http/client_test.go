@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -512,5 +513,53 @@ func TestClient_MaxResponseSize(t *testing.T) {
 	err = client.Post("/x", map[string]string{}, &resp)
 	if err == nil {
 		t.Errorf("expected error decoding truncated response, got nil; resp = %+v", resp)
+	}
+}
+
+// TestClient_GetRawToWriter_ErrorsOverStreamCap: a streamed body larger than
+// the stream cap must fail, never be silently truncated with a nil error.
+func TestClient_GetRawToWriter_ErrorsOverStreamCap(t *testing.T) {
+	restore := SetMaxStreamSizeForTest(10)
+	defer restore()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(r.URL.Query().Get("body")))
+	}))
+	defer server.Close()
+	client, err := NewClient(&config.UploadConfig{BackendURL: server.URL, APIKey: "k"}, 0)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		body    string
+		wantErr bool
+	}{
+		{"empty", "", false},
+		{"exactly at cap", "0123456789", false},
+		{"one byte over cap", "0123456789X", true},
+		{"far over cap", strings.Repeat("A", 500), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			err := client.GetRawToWriter("/raw?body="+url.QueryEscape(tt.body), &buf)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("body of %d bytes over a 10-byte cap must error, got nil (wrote %d bytes)", len(tt.body), buf.Len())
+				}
+				if !strings.Contains(err.Error(), "exceeds") {
+					t.Errorf("error should say the body exceeds the cap; got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("body within cap must succeed: %v", err)
+			}
+			if buf.String() != tt.body {
+				t.Errorf("wrote %q, want %q", buf.String(), tt.body)
+			}
+		})
 	}
 }

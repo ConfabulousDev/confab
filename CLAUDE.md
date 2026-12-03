@@ -30,7 +30,7 @@ go test -run TestName ./pkg/daemon/...  # Run a single test
 
 ### Retrieval
 - `confab retro <id>`: Fetch a condensed session transcript from the backend API (used by the `/retro` skill). It always writes `response.json` (metadata only) and `transcript.xml` to a new `os.MkdirTemp` dir (or `--output-dir`), prints their paths on stderr, and never writes data to stdout (kata jvwq). The condensed transcript has user/assistant text and thinking in full but tools only by name and status; raw JSONL adds tool inputs and outputs.
-- `confab session download [--output-dir <dir>] <id>`: Download raw JSONL transcript files. By default streams main transcript to stdout; with `--output-dir`, downloads all files (transcript + agents) to a directory.
+- `confab session download [--output-dir <dir>] <id>`: Download raw JSONL transcript files. By default streams main transcript to stdout; with `--output-dir`, downloads all files (transcript + agents) to a directory, keeping each backend file name's relative subpath (e.g. `opencode/<id>/messages.jsonl`, `subagents/workflows/<run>/journal.jsonl`) so same-basename files don't overwrite each other, and lists each written path on stderr. Unsafe names (absolute, escaping, non-clean) are rejected, and writes go through an `os.Root` (kata wvn0).
 - `confab session list-files <id>`: List raw transcript files for a session with metadata (name, type, lines, last updated).
 
 ## Key Packages

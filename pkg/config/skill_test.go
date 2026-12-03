@@ -105,6 +105,7 @@ func TestRetroPayloadRendersPerProvider(t *testing.T) {
 				"\nconfab session download --provider " + tc.provider + " --output-dir <retro-dir>/raw <session-id>\n",
 				"including thinking",
 				"tool inputs or outputs",
+				"files it writes there (may be in subdirectories)",
 			} {
 				if !strings.Contains(payload, want) {
 					t.Errorf("payload for %s must contain %q; got:\n%s", tc.provider, want, payload)

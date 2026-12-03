@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -228,23 +229,28 @@ func TestRunSessionDownload_NoTranscriptFile(t *testing.T) {
 	}
 }
 
-// TestDownloadAllFiles_RejectsPathTraversal guards the path-traversal
-// defense at session_download.go:140-145. A malicious backend returning
-// file names like ".." or "/etc/passwd" must not write outside
-// outputDir. The two layers of defense are filepath.Base (strips path
-// components, so "../../etc/passwd" becomes "passwd" inside outputDir —
-// benign) and the absDest/absOutputDir HasPrefix check (catches the
-// edge cases like bare ".." that filepath.Base preserves).
-func TestDownloadAllFiles_RejectsPathTraversal(t *testing.T) {
+// TestDownloadAllFiles_RejectsUnsafeNames: backend file names are chosen by
+// the uploader, and a session shared by another user can carry any name. A
+// name that is absolute, escapes the output dir, or is not in clean form
+// (so two names could alias one local path) must be rejected and reported,
+// and nothing may be written outside the output dir.
+func TestDownloadAllFiles_RejectsUnsafeNames(t *testing.T) {
 	// Every file is served with marker content; we then assert no file
 	// containing the marker exists outside outputDir.
 	const marker = "TRAVERSAL_MARKER_CONTENT"
 
 	maliciousNames := []string{
+		"",
 		"..",
 		"../",
+		"../passwd",
 		"../../etc/passwd",
 		"/etc/passwd",
+		"a/../../passwd",
+		"./x",
+		"a//b",
+		"a/../b",
+		"a/",
 	}
 	files := make([]sessionFile, 0, len(maliciousNames))
 	fileContents := make(map[string]string)
@@ -252,20 +258,10 @@ func TestDownloadAllFiles_RejectsPathTraversal(t *testing.T) {
 		files = append(files, sessionFile{FileName: name, FileType: "agent"})
 		fileContents[name] = marker
 	}
-	server := newTestServer(files, fileContents)
-	defer server.Close()
-
-	cfg := &config.UploadConfig{BackendURL: server.URL, APIKey: "test-key"}
-	client, err := confabhttp.NewClient(cfg, utils.DefaultHTTPTimeout)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
+	client := newDownloadTestClient(t, files, fileContents)
 
 	outerDir := t.TempDir()
 	outputDir := filepath.Join(outerDir, "session")
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
-		t.Fatalf("mkdir outputDir: %v", err)
-	}
 
 	// Plant a sentinel above outputDir so we can prove nothing
 	// overwrote it.
@@ -274,12 +270,15 @@ func TestDownloadAllFiles_RejectsPathTraversal(t *testing.T) {
 		t.Fatalf("write sentinel: %v", err)
 	}
 
-	// downloadAllFiles is expected to return an error for any path that
-	// trips the HasPrefix check. filepath.Base may sanitize some inputs
-	// down to benign basenames inside outputDir; those are not an
-	// escape. The invariant we assert is: no file with the marker
-	// content exists outside outputDir.
-	_ = downloadAllFiles(client, "test-uuid", outputDir, files)
+	err := downloadAllFiles(client, "test-uuid", outputDir, files)
+	if err == nil {
+		t.Fatal("unsafe file names must be rejected with an error, got nil")
+	}
+	for _, name := range maliciousNames {
+		if !strings.Contains(err.Error(), strconv.Quote(name)) {
+			t.Errorf("error must report rejected name %q; got %v", name, err)
+		}
+	}
 
 	if data, err := os.ReadFile(sentinelPath); err != nil {
 		t.Errorf("sentinel disappeared: %v", err)
@@ -287,8 +286,8 @@ func TestDownloadAllFiles_RejectsPathTraversal(t *testing.T) {
 		t.Errorf("sentinel was overwritten: %q", data)
 	}
 
-	// Walk outerDir; any file outside outputDir containing the marker
-	// would be a confirmed escape.
+	// Nothing with the marker may exist anywhere: rejected names are not
+	// rewritten to a benign basename either.
 	err = filepath.Walk(outerDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -296,24 +295,169 @@ func TestDownloadAllFiles_RejectsPathTraversal(t *testing.T) {
 		if info.IsDir() {
 			return nil
 		}
-		if strings.HasPrefix(path, outputDir+string(filepath.Separator)) {
-			return nil
-		}
-		if path == outputDir {
-			return nil
-		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil
 		}
 		if strings.Contains(string(data), marker) {
-			t.Errorf("path traversal escaped to %q (content: %q)", path, data)
+			t.Errorf("rejected name was written to %q", path)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("walk: %v", err)
 	}
+}
+
+// TestDownloadAllFiles_RefusesSymlinkEscape: a symlink already inside the
+// output dir that points outside must not let a (lexically clean) name
+// write through it.
+func TestDownloadAllFiles_RefusesSymlinkEscape(t *testing.T) {
+	files := []sessionFile{{FileName: "evil/passwd", FileType: "agent"}}
+	client := newDownloadTestClient(t, files, map[string]string{"evil/passwd": "ESCAPED"})
+
+	outerDir := t.TempDir()
+	outputDir := filepath.Join(outerDir, "session")
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.Symlink(outerDir, filepath.Join(outputDir, "evil")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	err := downloadAllFiles(client, "test-uuid", outputDir, files)
+	if err == nil || !strings.Contains(err.Error(), "evil/passwd") {
+		t.Fatalf("a write through an escaping symlink must be refused and reported; got %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(outerDir, "passwd")); !os.IsNotExist(statErr) {
+		t.Errorf("file escaped the output dir through a symlink (stat err = %v)", statErr)
+	}
+}
+
+// newDownloadTestClient starts a test server for files and returns a client
+// pointed at it.
+func newDownloadTestClient(t *testing.T, files []sessionFile, fileContents map[string]string) *confabhttp.Client {
+	t.Helper()
+	server := newTestServer(files, fileContents)
+	t.Cleanup(server.Close)
+	client, err := confabhttp.NewClient(&config.UploadConfig{BackendURL: server.URL, APIKey: "test-key"}, utils.DefaultHTTPTimeout)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	return client
+}
+
+// assertFileContent fails unless path holds exactly want.
+func assertFileContent(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Errorf("expected file %s: %v", path, err)
+		return
+	}
+	if string(got) != want {
+		t.Errorf("%s = %q, want %q", path, got, want)
+	}
+}
+
+// TestDownloadAllFiles_KeepsOpenCodeChildrenDistinct: an OpenCode root
+// messages.jsonl and its children opencode/<id>/messages.jsonl must each
+// land at their own path, not overwrite one another.
+func TestDownloadAllFiles_KeepsOpenCodeChildrenDistinct(t *testing.T) {
+	files := []sessionFile{
+		{FileName: "messages.jsonl", FileType: "transcript"},
+		{FileName: "opencode/c1/messages.jsonl", FileType: "agent"},
+		{FileName: "opencode/c2/messages.jsonl", FileType: "agent"},
+	}
+	contents := map[string]string{
+		"messages.jsonl":             "ROOT\n",
+		"opencode/c1/messages.jsonl": "CHILD1\n",
+		"opencode/c2/messages.jsonl": "CHILD2\n",
+	}
+	client := newDownloadTestClient(t, files, contents)
+	outputDir := t.TempDir()
+
+	stderr := captureStderr(t, func() {
+		if err := downloadAllFiles(client, "test-uuid", outputDir, files); err != nil {
+			t.Errorf("downloadAllFiles: %v", err)
+		}
+	})
+
+	for name, want := range contents {
+		assertFileContent(t, filepath.Join(outputDir, filepath.FromSlash(name)), want)
+	}
+	// Each written path is reported on stderr with its file type.
+	for _, f := range files {
+		want := filepath.Join(outputDir, filepath.FromSlash(f.FileName)) + " (" + f.FileType + ")"
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr must report %q; got:\n%s", want, stderr)
+		}
+	}
+	if !strings.Contains(stderr, "Downloaded 3 files to "+outputDir) {
+		t.Errorf("stderr must keep the summary line; got:\n%s", stderr)
+	}
+}
+
+// TestDownloadAllFiles_KeepsWorkflowJournalsDistinct: journals of two
+// Claude workflow runs share a basename and must both be kept; Cursor
+// subagents keep their subagents/ layout.
+func TestDownloadAllFiles_KeepsWorkflowJournalsDistinct(t *testing.T) {
+	files := []sessionFile{
+		{FileName: "subagents/workflows/run1/journal.jsonl", FileType: "workflow_journal"},
+		{FileName: "subagents/workflows/run2/journal.jsonl", FileType: "workflow_journal"},
+		{FileName: "subagents/workflows/run1/agent-a.jsonl", FileType: "agent"},
+		{FileName: "root.jsonl", FileType: "transcript"},
+		{FileName: "subagents/sub1.jsonl", FileType: "agent"},
+	}
+	contents := map[string]string{
+		"subagents/workflows/run1/journal.jsonl": "J1\n",
+		"subagents/workflows/run2/journal.jsonl": "J2\n",
+		"subagents/workflows/run1/agent-a.jsonl": "A\n",
+		"root.jsonl":                             "ROOT\n",
+		"subagents/sub1.jsonl":                   "SUB\n",
+	}
+	client := newDownloadTestClient(t, files, contents)
+	outputDir := t.TempDir()
+
+	captureStderr(t, func() {
+		if err := downloadAllFiles(client, "test-uuid", outputDir, files); err != nil {
+			t.Errorf("downloadAllFiles: %v", err)
+		}
+	})
+
+	for name, want := range contents {
+		assertFileContent(t, filepath.Join(outputDir, filepath.FromSlash(name)), want)
+	}
+}
+
+// TestDownloadAllFiles_RemovesPartialFileOnFailure: a file whose download
+// fails must not be left on disk, while the files that succeeded stay.
+func TestDownloadAllFiles_RemovesPartialFileOnFailure(t *testing.T) {
+	files := []sessionFile{
+		{FileName: "transcript.jsonl", FileType: "transcript"},
+		{FileName: "opencode/c1/messages.jsonl", FileType: "agent"},
+	}
+	// Serve the child with a body over the stream cap so the copy fails
+	// after bytes have already been written.
+	restore := confabhttp.SetMaxStreamSizeForTest(4)
+	defer restore()
+	contents := map[string]string{
+		"transcript.jsonl":           "OK",
+		"opencode/c1/messages.jsonl": "TOO-LONG-BODY",
+	}
+	client := newDownloadTestClient(t, files, contents)
+	outputDir := t.TempDir()
+
+	var err error
+	captureStderr(t, func() { err = downloadAllFiles(client, "test-uuid", outputDir, files) })
+	if err == nil || !strings.Contains(err.Error(), "opencode/c1/messages.jsonl") {
+		t.Fatalf("expected the failed file to be reported; got %v", err)
+	}
+	failed := filepath.Join(outputDir, "opencode", "c1", "messages.jsonl")
+	if _, statErr := os.Stat(failed); !os.IsNotExist(statErr) {
+		t.Errorf("partial file %s must be removed (stat err = %v)", failed, statErr)
+	}
+	assertFileContent(t, filepath.Join(outputDir, "transcript.jsonl"), "OK")
 }
 
 func TestRunSessionDownload_PartialFailure(t *testing.T) {
