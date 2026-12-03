@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"time"
 )
 
 // MaxJSONLLineSize is the maximum size for a single JSONL line
@@ -319,12 +318,4 @@ type PreToolUseOutput struct {
 	HookEventName            string `json:"hookEventName"`
 	PermissionDecision       string `json:"permissionDecision,omitempty"` // "allow", "deny", or "ask"
 	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
-}
-
-// InboxEvent represents an event written to the daemon's inbox file.
-// The inbox is a JSONL file where each line is an event.
-type InboxEvent struct {
-	Type      string           `json:"type"`                 // Event type: "session_end"
-	Timestamp time.Time        `json:"timestamp"`            // When the event was written
-	HookInput *ClaudeHookInput `json:"hook_input,omitempty"` // Full hook payload for session events
 }

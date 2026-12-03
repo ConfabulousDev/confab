@@ -336,6 +336,17 @@ func (p Opencode) PluginDir() (string, error) {
 	return filepath.Join(stateDir, "plugins"), nil
 }
 
+// ParseSessionEnd reads the payload the TS plugin pipes on dispose. Only
+// session_id is used, with no SQLite lookup, and OpenCode sends no backend
+// session_end event (Event is nil).
+func (p Opencode) ParseSessionEnd(r io.Reader) (SessionEnd, error) {
+	in, err := p.ReadSessionHookInput(r)
+	if err != nil {
+		return SessionEnd{}, err
+	}
+	return SessionEnd{ExternalID: in.SessionID}, nil
+}
+
 func (p Opencode) ReadSessionHookInput(r io.Reader) (*types.OpenCodeHookInput, error) {
 	return types.ReadHookInput(r, "OpenCode hook input", func(i *types.OpenCodeHookInput) string { return i.SessionID })
 }

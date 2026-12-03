@@ -50,6 +50,39 @@ type SessionStart struct {
 	Model string `json:"model,omitempty"`
 }
 
+// ErrSessionEndNotUsed is wrapped by ParseSessionEnd for a provider that
+// installs no session-end hook (Codex). The session-end handler returns it
+// unchanged and writes nothing to stdout; every other ParseSessionEnd error
+// is bad input, which the handler logs before writing its normal response.
+var ErrSessionEndNotUsed = errors.New("session-end is not used")
+
+// SessionEnd is the provider-normalized view of a session-end hook payload,
+// returned by Provider.ParseSessionEnd.
+type SessionEnd struct {
+	// ExternalID is the daemon state key (the provider's session id).
+	ExternalID string
+	// Event is the backend session_end payload. nil means the provider sends
+	// no session_end event (OpenCode).
+	Event *SessionEndEvent
+}
+
+// SessionEndEvent is the session_end payload: both the backend event body
+// (stored verbatim) and the daemon inbox line's "hook_input" object.
+//
+// Its JSON tags and field order are a cross-binary wire contract: an older
+// daemon decodes the inbox line as types.ClaudeHookInput (whose first six
+// fields these mirror), and a newer daemon reads lines an older hook wrote.
+// Never rename, reorder or add omitempty; the bytes are pinned by
+// pkg/daemon's inbox compat tests and pkg/sync's payload goldens.
+type SessionEndEvent struct {
+	SessionID      string `json:"session_id"`
+	TranscriptPath string `json:"transcript_path"`
+	CWD            string `json:"cwd"`
+	PermissionMode string `json:"permission_mode"`
+	HookEventName  string `json:"hook_event_name"`
+	Reason         string `json:"reason"`
+}
+
 // TranscriptRegistrar is the minimal surface InitTranscript sees on the
 // root transcript's TrackedFile. *sync.TrackedFile satisfies it structurally
 // via SetCodexRollout. Lives here (not pkg/sync) to avoid an import cycle.
@@ -199,6 +232,13 @@ type Provider interface {
 	// return a validated, non-empty TranscriptPath or an error; OpenCode
 	// fills cwd/parent from its SQLite DB when the payload lacks them.
 	ParseSessionHook(r io.Reader) (SessionStart, error)
+
+	// ParseSessionEnd reads a session-end hook payload from r. It is strict
+	// (file-based providers require and validate transcript_path, with no
+	// derivation) and does no I/O beyond r. A provider that installs no
+	// session-end hook returns an error wrapping ErrSessionEndNotUsed
+	// without reading r.
+	ParseSessionEnd(r io.Reader) (SessionEnd, error)
 
 	InstallHooks() (string, error)
 	UninstallHooks() (string, error)

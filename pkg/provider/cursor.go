@@ -121,6 +121,27 @@ func (p Cursor) ParseSessionHook(r io.Reader) (SessionStart, error) {
 	return ss, nil
 }
 
+// ParseSessionEnd reads a Cursor sessionEnd payload through the strict
+// ReadSessionHookInput (transcript_path required and validated, never
+// derived). The event keeps Cursor's reason, leaves cwd and permission_mode
+// empty and names the event "SessionEnd" (Cursor sends "sessionEnd"), so
+// Cursor-only fields such as user_email never reach the backend.
+func (p Cursor) ParseSessionEnd(r io.Reader) (SessionEnd, error) {
+	in, err := p.ReadSessionHookInput(r)
+	if err != nil {
+		return SessionEnd{}, err
+	}
+	return SessionEnd{
+		ExternalID: in.SessionID,
+		Event: &SessionEndEvent{
+			SessionID:      in.SessionID,
+			TranscriptPath: in.TranscriptPath,
+			HookEventName:  "SessionEnd",
+			Reason:         in.Reason,
+		},
+	}, nil
+}
+
 // ReadHookInput reads and validates raw Cursor hook JSON: session_id required
 // and safe; transcript_path NOT required (null at sessionStart, derived and
 // then validated by ParseSessionHook).

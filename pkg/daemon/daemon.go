@@ -19,7 +19,6 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 	pkgsync "github.com/ConfabulousDev/confab/pkg/sync"
-	"github.com/ConfabulousDev/confab/pkg/types"
 )
 
 const (
@@ -590,7 +589,7 @@ func (d *Daemon) shutdown(reason string) error {
 	// Read inbox events (e.g., SessionEnd payload from sync stop)
 	// We need to extract the session_end event to send to backend after final sync
 	events := d.readInboxEvents()
-	var sessionEndEvent *types.InboxEvent
+	var sessionEndEvent *inboxEvent
 	for _, event := range events {
 		logger.Info("Processing inbox event: type=%s", event.Type)
 		if event.Type == "session_end" && event.HookInput != nil {
@@ -657,8 +656,18 @@ func (d *Daemon) shutdown(reason string) error {
 	return nil
 }
 
+// inboxEvent is one line of the daemon's inbox JSONL file, written by the
+// session-end hook before it signals the daemon and read at shutdown. The
+// tags are a cross-binary wire contract (an older or newer binary may be on
+// the other end after an auto-update); see provider.SessionEndEvent.
+type inboxEvent struct {
+	Type      string                    `json:"type"`                 // Event type: "session_end"
+	Timestamp time.Time                 `json:"timestamp"`            // When the event was written
+	HookInput *provider.SessionEndEvent `json:"hook_input,omitempty"` // The session_end payload
+}
+
 // readInboxEvents reads all events from the inbox file
-func (d *Daemon) readInboxEvents() []types.InboxEvent {
+func (d *Daemon) readInboxEvents() []inboxEvent {
 	if d.state == nil || d.state.InboxPath == "" {
 		return nil
 	}
@@ -672,10 +681,10 @@ func (d *Daemon) readInboxEvents() []types.InboxEvent {
 	}
 	defer f.Close()
 
-	var events []types.InboxEvent
+	var events []inboxEvent
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		var event types.InboxEvent
+		var event inboxEvent
 		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
 			logger.Warn("Failed to parse inbox event: %v", err)
 			continue
@@ -690,15 +699,11 @@ func (d *Daemon) readInboxEvents() []types.InboxEvent {
 	return events
 }
 
-// StopDaemon sends SIGTERM to a running daemon by external ID.
-// If hookInput is provided, it writes a session_end event to the daemon's inbox
-// before signaling, so the daemon can access the full SessionEnd payload.
-func StopDaemon(externalID string, hookInput *types.ClaudeHookInput) error {
-	return StopDaemonForProvider(provider.NameClaudeCode, externalID, hookInput)
-}
-
-// StopDaemonForProvider sends SIGTERM to a running daemon by provider and external ID.
-func StopDaemonForProvider(providerName, externalID string, hookInput *types.ClaudeHookInput) error {
+// StopDaemonForProvider sends SIGTERM to a running daemon by provider and
+// external ID. If ev is non-nil, it first writes a session_end event to the
+// daemon's inbox, which the daemon forwards to the backend after its final
+// sync.
+func StopDaemonForProvider(providerName, externalID string, ev *provider.SessionEndEvent) error {
 	state, err := LoadStateForProvider(providerName, externalID)
 	if err != nil {
 		return fmt.Errorf("failed to load state: %w", err)
@@ -714,8 +719,8 @@ func StopDaemonForProvider(providerName, externalID string, hookInput *types.Cla
 	}
 
 	// Write event to inbox before signaling (daemon reads on shutdown)
-	if hookInput != nil && state.InboxPath != "" {
-		if err := writeInboxEvent(state.InboxPath, "session_end", hookInput); err != nil {
+	if ev != nil && state.InboxPath != "" {
+		if err := writeInboxEvent(state.InboxPath, "session_end", ev); err != nil {
 			logger.Warn("Failed to write inbox event: %v", err)
 			// Continue anyway - daemon can still do final sync without the event
 		}
@@ -738,11 +743,11 @@ func signalDaemon(state *State, sig syscall.Signal) error {
 }
 
 // writeInboxEvent appends an event to the inbox JSONL file
-func writeInboxEvent(inboxPath string, eventType string, hookInput *types.ClaudeHookInput) error {
-	event := types.InboxEvent{
+func writeInboxEvent(inboxPath string, eventType string, ev *provider.SessionEndEvent) error {
+	event := inboxEvent{
 		Type:      eventType,
 		Timestamp: time.Now(),
-		HookInput: hookInput,
+		HookInput: ev,
 	}
 
 	data, err := json.Marshal(event)

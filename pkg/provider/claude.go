@@ -74,6 +74,27 @@ func (p ClaudeCode) ParseSessionHook(r io.Reader) (SessionStart, error) {
 	return SessionStart{ExternalID: in.SessionID, TranscriptPath: in.TranscriptPath, CWD: in.CWD}, nil
 }
 
+// ParseSessionEnd reads a Claude SessionEnd hook payload through the strict,
+// bound-dir-aware ReadSessionHookInput and forwards its six session fields as
+// the session_end event.
+func (p ClaudeCode) ParseSessionEnd(r io.Reader) (SessionEnd, error) {
+	in, err := p.ReadSessionHookInput(r)
+	if err != nil {
+		return SessionEnd{}, err
+	}
+	return SessionEnd{
+		ExternalID: in.SessionID,
+		Event: &SessionEndEvent{
+			SessionID:      in.SessionID,
+			TranscriptPath: in.TranscriptPath,
+			CWD:            in.CWD,
+			PermissionMode: in.PermissionMode,
+			HookEventName:  in.HookEventName,
+			Reason:         in.Reason,
+		},
+	}, nil
+}
+
 // WalkUpToRoot is the identity walk for Claude Code: there is no thread
 // tree, so the firing session is always its own root and rootPath is "".
 func (ClaudeCode) WalkUpToRoot(sessionID string) (string, string, error) {
