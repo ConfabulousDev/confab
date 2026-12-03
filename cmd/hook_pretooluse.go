@@ -135,41 +135,25 @@ func handlePreToolUse(r io.Reader, w io.Writer) error {
 		return nil
 	}
 
-	// Earlier match wins so "git commit -m 'mentions gh pr create'" is treated
-	// as a commit, not a PR.
-	commitPos := firstMatch(gitCommitPattern, command)
-	prCreatePos := firstMatch(ghPRCreatePattern, command)
-	if commitPos < 0 && prCreatePos < 0 {
-		return nil
-	}
-	isCommit := commitPos >= 0 && (prCreatePos < 0 || commitPos < prCreatePos)
-
-	confabSessionID, err := getConfabSessionID(p, hookInput.SessionID)
-	if err != nil || confabSessionID == "" {
-		logger.Warn("Confab link skipped: no session ID available (err=%v)", err)
+	kind := classifyLinkCommand(command)
+	if kind == linkNone {
 		return nil
 	}
 
-	cfg, err := uploadConfigForHook(p, hookInput.TranscriptPath)
+	confabSessionID, sessionURL, err := resolveSessionURL(p, hookInput.SessionID, hookInput.TranscriptPath)
 	if err != nil {
 		logger.Warn("Confab link skipped: %v", err)
 		return nil
 	}
 
-	sessionURL, err := formatSessionURL(confabSessionID, cfg.BackendURL)
-	if err != nil {
-		logger.Warn("Confab link skipped: %v", err)
-		return nil
-	}
-
-	if commandContainsConfabLink(command, confabSessionID, cfg.BackendURL) {
+	if commandContainsConfabLink(command, sessionURL) {
 		logger.Info("Confab link already present in command")
 		outputPreToolUseDecision(w, "allow", "Confab link present")
 		return nil
 	}
 
 	marker := newConfabLinkedMarker()
-	if isCommit {
+	if kind == linkCommit {
 		logger.Info("Requesting Confab link for git commit -> session %s", confabSessionID)
 		outputPreToolUseDecision(w, "deny", formatCommitDenyReason(sessionURL, marker))
 		return nil
@@ -183,19 +167,7 @@ func handlePreToolUse(r io.Reader, w io.Writer) error {
 // handleMCPPRCreate handles the Claude GitHub MCP PR creation tool. Codex
 // doesn't install this matcher, so this is invoked only for Claude.
 func handleMCPPRCreate(p provider.Provider, hookInput *toolUseHookInput, w io.Writer) error {
-	confabSessionID, err := getConfabSessionID(p, hookInput.SessionID)
-	if err != nil || confabSessionID == "" {
-		logger.Warn("Confab link skipped: no session ID available (err=%v)", err)
-		return nil
-	}
-
-	cfg, err := uploadConfigForHook(p, hookInput.TranscriptPath)
-	if err != nil {
-		logger.Warn("Confab link skipped: %v", err)
-		return nil
-	}
-
-	sessionURL, err := formatSessionURL(confabSessionID, cfg.BackendURL)
+	confabSessionID, sessionURL, err := resolveSessionURL(p, hookInput.SessionID, hookInput.TranscriptPath)
 	if err != nil {
 		logger.Warn("Confab link skipped: %v", err)
 		return nil
@@ -257,6 +229,64 @@ func getConfabSessionID(p provider.Provider, sessionID string) (string, error) {
 	return rootState.ConfabSessionID, nil
 }
 
+// resolveSessionLink returns the Confabulous Code session ID a firing
+// tool-use hook links to (walking up to the root session, see
+// getConfabSessionID) and the binding-aware upload config of its backend
+// (kata hpec). The error is descriptive; callers log it under their own
+// prefix and skip linking.
+func resolveSessionLink(p provider.Provider, sessionID, transcriptPath string) (string, *config.UploadConfig, error) {
+	confabSessionID, err := getConfabSessionID(p, sessionID)
+	if err != nil || confabSessionID == "" {
+		return "", nil, fmt.Errorf("no Confab session ID available (err=%v)", err)
+	}
+	cfg, err := uploadConfigForHook(p, transcriptPath)
+	if err != nil {
+		return "", nil, err
+	}
+	return confabSessionID, cfg, nil
+}
+
+// resolveSessionURL is resolveSessionLink plus the session URL that
+// pre-tool-use asks the agent (or Cursor's rewrite) to add.
+func resolveSessionURL(p provider.Provider, sessionID, transcriptPath string) (confabSessionID, sessionURL string, err error) {
+	confabSessionID, cfg, err := resolveSessionLink(p, sessionID, transcriptPath)
+	if err != nil {
+		return "", "", err
+	}
+	sessionURL, err = formatSessionURL(confabSessionID, cfg.BackendURL)
+	if err != nil {
+		return "", "", err
+	}
+	return confabSessionID, sessionURL, nil
+}
+
+// linkKind is the operation a shell command asks to link to the session.
+type linkKind int
+
+const (
+	linkNone linkKind = iota
+	linkCommit
+	linkPR
+)
+
+// classifyLinkCommand reports whether command is a git commit or a PR
+// creation. When it contains both, the earlier match wins, so a commit whose
+// message mentions PR creation is a commit, and a chained commit-then-PR is a
+// commit. Pre- and post-tool-use share it so they agree on what one command
+// links. Push is not classified here: only post-tool-use links it.
+func classifyLinkCommand(command string) linkKind {
+	commitPos := firstMatch(gitCommitPattern, command)
+	prCreatePos := firstMatch(ghPRCreatePattern, command)
+	switch {
+	case commitPos >= 0 && (prCreatePos < 0 || commitPos < prCreatePos):
+		return linkCommit
+	case prCreatePos >= 0:
+		return linkPR
+	default:
+		return linkNone
+	}
+}
+
 func firstMatch(re *regexp.Regexp, s string) int {
 	loc := re.FindStringIndex(s)
 	if loc == nil {
@@ -265,22 +295,14 @@ func firstMatch(re *regexp.Regexp, s string) int {
 	return loc[0]
 }
 
-// containsSessionURL checks if the command already includes the session URL.
-// This handles various quoting styles by checking for the URL anywhere in the command.
-func containsSessionURL(command, sessionID, backendURL string) bool {
-	sessionURL, err := formatSessionURL(sessionID, backendURL)
-	if err != nil {
-		return false
-	}
-	return strings.Contains(command, sessionURL)
-}
-
 // commandContainsConfabLink reports whether the command already carries the
 // Confabulous Code session link, either as the literal session URL or via a
 // confabLinkedMarkerPattern certification (used when the link lives in a
-// body/commit file the hook can't see).
-func commandContainsConfabLink(command, sessionID, backendURL string) bool {
-	return confabLinkedMarkerPattern.MatchString(command) || containsSessionURL(command, sessionID, backendURL)
+// body/commit file the hook can't see). An empty sessionURL never matches on
+// its own.
+func commandContainsConfabLink(command, sessionURL string) bool {
+	return confabLinkedMarkerPattern.MatchString(command) ||
+		(sessionURL != "" && strings.Contains(command, sessionURL))
 }
 
 // formatSessionURL returns the session URL derived from the configured backend URL.

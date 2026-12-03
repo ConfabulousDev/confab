@@ -124,76 +124,6 @@ func TestFindGitPushPosition(t *testing.T) {
 	}
 }
 
-func TestContainsSessionURL(t *testing.T) {
-	sessionID := "abc123"
-
-	// Set up temp home with config
-	tempHome, err := os.MkdirTemp("", "confab-test-home-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp home: %v", err)
-	}
-	defer os.RemoveAll(tempHome)
-
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tempHome)
-	defer os.Setenv("HOME", origHome)
-
-	// Create config with backend URL
-	cfg := &config.UploadConfig{
-		BackendURL: testBackendURL,
-		APIKey:     "cfb_test_key_for_testing_purposes_only",
-	}
-	if err := config.SaveUploadConfig(cfg); err != nil {
-		t.Fatalf("Failed to save test config: %v", err)
-	}
-
-	sessionURL, err := formatSessionURL(sessionID, testBackendURL)
-	if err != nil {
-		t.Fatalf("formatSessionURL() error = %v", err)
-	}
-
-	tests := []struct {
-		name    string
-		command string
-		want    bool
-	}{
-		{
-			name:    "has session URL in commit",
-			command: `git commit -m "Fix bug\n\nConfab-Link: ` + sessionURL + `"`,
-			want:    true,
-		},
-		{
-			name:    "has session URL in PR",
-			command: `gh pr create --title "Fix" --body "📝 [Confab link](` + sessionURL + `)"`,
-			want:    true,
-		},
-		{
-			name:    "no URL",
-			command: `git commit -m "Fix bug"`,
-			want:    false,
-		},
-		{
-			name:    "wrong session ID",
-			command: `git commit -m "Fix bug\n\nConfab-Link: ` + testBackendURL + `/sessions/xyz789"`,
-			want:    false,
-		},
-		{
-			name:    "URL in heredoc",
-			command: "git commit -m \"$(cat <<'EOF'\nFix bug\n\nConfab-Link: " + sessionURL + "\nEOF\n)\"",
-			want:    true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := containsSessionURL(tt.command, sessionID, testBackendURL)
-			if got != tt.want {
-				t.Errorf("containsSessionURL(%q, %q) = %v, want %v", tt.command, sessionID, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestFormatSessionURL(t *testing.T) {
 	// Set up temp home with config
 	tempHome, err := os.MkdirTemp("", "confab-test-home-*")
@@ -960,7 +890,7 @@ func TestConfabLinkedMarker_MintedMarkerRoundTrips(t *testing.T) {
 	for range 100 {
 		marker := newConfabLinkedMarker()
 		cmd := `gh pr create --body-file b.md  ` + marker
-		if !commandContainsConfabLink(cmd, "any-session", testBackendURL) {
+		if !commandContainsConfabLink(cmd, testBackendURL+"/sessions/any-session") {
 			t.Fatalf("minted marker %q not recognized by commandContainsConfabLink", marker)
 		}
 	}
@@ -974,7 +904,7 @@ func TestConfabLinkedMarker_NonMarkersNotMatched(t *testing.T) {
 		`gh pr create --body "# confab-linked-A3F9"`,                 // uppercase hex not accepted
 		`gh pr create --body "# confab-linked-deadbeef in the docs"`, // longer hex run must not match on its first 4
 	} {
-		if commandContainsConfabLink(cmd, "any-session", testBackendURL) {
+		if commandContainsConfabLink(cmd, testBackendURL+"/sessions/any-session") {
 			t.Errorf("expected no certification match for %q", cmd)
 		}
 	}
