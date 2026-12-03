@@ -64,7 +64,7 @@ func handlePostToolUse(r io.Reader, w io.Writer) error {
 	// exitCode}) differs from Claude/Codex's tool_response, so it takes its own
 	// path.
 	if p.Name() == provider.NameCursor {
-		return handlePostToolUseCursor(p, r, w)
+		return handlePostToolUseCursor(p, r)
 	}
 
 	hookInput, err := readToolUseHookInput(p, r)
@@ -73,9 +73,8 @@ func handlePostToolUse(r io.Reader, w io.Writer) error {
 		return nil
 	}
 
-	// PR creation paths: MCP tool (Claude-only matcher) or `gh pr create`
-	// via Bash. Both extract the PR URL from the tool response and link
-	// it under the firing session.
+	// The MCP PR tool (Claude-only matcher) links the PR URL from its
+	// response; Bash commands go through linkShellResult below.
 	if hookInput.ToolName == config.ToolNameMCPGitHubCreatePR {
 		return linkPRFromResponse(p, hookInput)
 	}
@@ -89,24 +88,52 @@ func handlePostToolUse(r io.Reader, w io.Writer) error {
 		return nil
 	}
 
-	if firstMatch(ghPRCreatePattern, command) >= 0 {
-		return linkPRFromResponse(p, hookInput)
-	}
+	return linkShellResult(p,
+		shellResult{SessionID: hookInput.SessionID, CWD: hookInput.CWD, TranscriptPath: hookInput.TranscriptPath, Command: command},
+		func() string { return extractPRURLFromResponse(hookInput.ToolResponse) },
+		func() bool { return isSuccessfulBashResponse(hookInput.ToolResponse) },
+	)
+}
 
-	if firstMatch(gitCommitPattern, command) >= 0 || firstMatch(gitPushPattern, command) >= 0 {
-		if !isSuccessfulBashResponse(hookInput.ToolResponse) {
-			logger.Debug("Git command did not succeed, skipping link")
+// shellResult is the provider-neutral part of a finished shell tool call that
+// post-tool-use may link back to the session.
+type shellResult struct {
+	SessionID      string
+	CWD            string
+	TranscriptPath string
+	Command        string
+}
+
+// linkShellResult links what a finished shell command produced, classified
+// like pre-tool-use (classifyLinkCommand: earlier match wins) so both sides
+// agree on what one command links. A PR creation links the PR URL found by
+// prURL; a commit, or a push with no PR creation, links the HEAD commit when
+// succeeded reports success. prURL and succeeded carry the provider-specific
+// output shape and are called only when needed.
+func linkShellResult(p provider.Provider, in shellResult, prURL func() string, succeeded func() bool) error {
+	kind := classifyLinkCommand(in.Command)
+	if kind == linkPR {
+		url := prURL()
+		if url == "" {
+			logger.Debug("No PR URL found in tool output")
 			return nil
 		}
-		return linkCommitToSession(p, hookInput.SessionID, hookInput.CWD, hookInput.TranscriptPath)
+		return linkGitHubURL(p, in.SessionID, url, in.TranscriptPath)
+	}
+	if kind == linkNone && firstMatch(gitPushPattern, in.Command) < 0 {
+		return nil
 	}
 
-	return nil
+	if !succeeded() {
+		logger.Debug("Git command did not succeed, skipping link")
+		return nil
+	}
+	return linkCommitToSession(p, in.SessionID, in.CWD, in.TranscriptPath)
 }
 
 // linkPRFromResponse extracts a GitHub PR URL from the tool response and
-// links it to the firing session. Shared by the MCP GitHub PR matcher
-// (Claude-only) and the `gh pr create` Bash matcher.
+// links it to the firing session. Used by the MCP GitHub PR matcher
+// (Claude-only); Bash PR creation goes through linkShellResult.
 func linkPRFromResponse(p provider.Provider, hookInput *toolUseHookInput) error {
 	prURL := extractPRURLFromResponse(hookInput.ToolResponse)
 	if prURL == "" {
@@ -122,15 +149,9 @@ func linkPRFromResponse(p provider.Provider, hookInput *toolUseHookInput) error 
 func linkGitHubURL(p provider.Provider, sessionID, githubURL, transcriptPath string) error {
 	logger.Info("Linking GitHub URL to session: %s", githubURL)
 
-	confabSessionID, err := getConfabSessionID(p, sessionID)
-	if err != nil || confabSessionID == "" {
-		logger.Warn("GitHub link failed: no Confab session ID available (err=%v)", err)
-		return nil // Can't link without session ID, but don't error
-	}
-
-	// Get upload config (binding-aware) for the API client, so a custom
-	// config dir's commits/PRs link via its own backend (kata hpec).
-	cfg, err := uploadConfigForHook(p, transcriptPath)
+	// The binding-aware config links a custom config dir's commits/PRs via
+	// its own backend (kata hpec).
+	confabSessionID, cfg, err := resolveSessionLink(p, sessionID, transcriptPath)
 	if err != nil {
 		logger.Warn("GitHub link failed: %v", err)
 		return nil // Best-effort linking

@@ -39,38 +39,24 @@ func handlePreToolUseCursor(p provider.Provider, r io.Reader, w io.Writer) error
 		return allow()
 	}
 
-	commitPos := firstMatch(gitCommitPattern, command)
-	prCreatePos := firstMatch(ghPRCreatePattern, command)
-	if commitPos < 0 && prCreatePos < 0 {
-		return allow()
-	}
-	isCommit := commitPos >= 0 && (prCreatePos < 0 || commitPos < prCreatePos)
-
-	confabSessionID, err := getConfabSessionID(p, in.SessionID)
-	if err != nil || confabSessionID == "" {
-		logger.Warn("Confab link skipped: no session ID available (err=%v)", err)
+	kind := classifyLinkCommand(command)
+	if kind == linkNone {
 		return allow()
 	}
 
-	cfg, err := uploadConfigForHook(p, in.TranscriptPath)
+	confabSessionID, sessionURL, err := resolveSessionURL(p, in.SessionID, in.TranscriptPath)
 	if err != nil {
 		logger.Warn("Confab link skipped: %v", err)
 		return allow()
 	}
 
-	sessionURL, err := formatSessionURL(confabSessionID, cfg.BackendURL)
-	if err != nil {
-		logger.Warn("Confab link skipped: %v", err)
-		return allow()
-	}
-
-	if commandContainsConfabLink(command, confabSessionID, cfg.BackendURL) {
+	if commandContainsConfabLink(command, sessionURL) {
 		logger.Info("Confab link already present in cursor command")
 		return allow()
 	}
 
 	var rewritten string
-	if isCommit {
+	if kind == linkCommit {
 		rewritten = rewriteCursorCommitCommand(command, sessionURL)
 		logger.Info("Rewriting cursor git commit to add Confab link -> session %s", confabSessionID)
 	} else {
@@ -164,13 +150,13 @@ func writeCursorToolUseResponse(w io.Writer, permission string, updatedInput map
 }
 
 // handlePostToolUseCursor handles Cursor postToolUse events: link the resulting
-// GitHub commit / PR back to the session. The raw shell output rides on
-// tool_output.output (a JSON object {output, exitCode}); link-back is skipped on
-// a non-zero exit. For a commit the full SHA is re-derived from the repo (git
-// rev-parse), mirroring Claude/Codex, so the link uses the full SHA rather than
-// the abbreviated SHA in the output line. For a PR the URL is extracted from the
-// output text.
-func handlePostToolUseCursor(p provider.Provider, r io.Reader, _ io.Writer) error {
+// GitHub commit / PR back to the session via linkShellResult. The raw shell
+// output rides on tool_output.output (a JSON object {output, exitCode}): the PR
+// URL is extracted from the output text, and a commit/push is linked only on a
+// zero exit. For a commit the full SHA is re-derived from the repo (git
+// rev-parse), mirroring Claude/Codex, rather than taken from the abbreviated
+// SHA in the output line.
+func handlePostToolUseCursor(p provider.Provider, r io.Reader) error {
 	in, err := types.ReadCursorToolUseHookInput(r)
 	if err != nil {
 		logger.Warn("Failed to read cursor tool-use hook input: %v", err)
@@ -191,22 +177,9 @@ func handlePostToolUseCursor(p provider.Provider, r io.Reader, _ io.Writer) erro
 		return nil
 	}
 
-	if firstMatch(ghPRCreatePattern, command) >= 0 {
-		prURL := prURLPattern.FindString(out.Output)
-		if prURL == "" {
-			logger.Debug("No PR URL found in cursor tool_output")
-			return nil
-		}
-		return linkGitHubURL(p, in.SessionID, prURL, in.TranscriptPath)
-	}
-
-	if firstMatch(gitCommitPattern, command) >= 0 || firstMatch(gitPushPattern, command) >= 0 {
-		if out.ExitCode != 0 {
-			logger.Debug("Cursor git command exited %d, skipping link", out.ExitCode)
-			return nil
-		}
-		return linkCommitToSession(p, in.SessionID, in.CWD, in.TranscriptPath)
-	}
-
-	return nil
+	return linkShellResult(p,
+		shellResult{SessionID: in.SessionID, CWD: in.CWD, TranscriptPath: in.TranscriptPath, Command: command},
+		func() string { return prURLPattern.FindString(out.Output) },
+		func() bool { return out.ExitCode == 0 },
+	)
 }
