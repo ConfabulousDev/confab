@@ -50,7 +50,7 @@ spawn ──> waitForTranscript (poll 2s, timeout 60s)
 
 **Adding daemon behavior during sync:** Hook into the sync loop in `Run()`. New behavior should go after the `tryInit()` / `engine.SyncAll()` calls. Follow the existing error handling pattern — log errors, don't crash.
 
-**Adding a new inbox event type:** Add the type string constant. `writeInboxEvent()` and `readInboxEvents()` are generic — they serialize/deserialize `InboxEvent` structs. Handle the new type in `shutdown()` where inbox events are processed.
+**Adding a new inbox event type:** Add the type string constant. `writeInboxEvent()` and `readInboxEvents()` are generic — they serialize/deserialize the unexported `inboxEvent` struct (`type`, `timestamp`, `hook_input` carrying a `*provider.SessionEndEvent`). Its tags are a cross-binary wire contract (an old daemon may read a new hook's line after an auto-update), pinned by the inbox compat tests in `daemon_test.go`. Handle the new type in `shutdown()` where inbox events are processed.
 
 **Adding new state fields:** Add to the `State` struct in `state.go`. The state is JSON-serialized, so new fields are backwards-compatible with `omitempty`.
 
@@ -82,7 +82,7 @@ spawn ──> waitForTranscript (poll 2s, timeout 60s)
 
 **Panic recovery deletes state file.** If the daemon panics, the recovery handler logs the panic and deletes the state file. This prevents a corrupt daemon from permanently blocking future spawns. A clean restart is preferred over trying to recover from unknown state.
 
-**Inbox file for IPC.** The `sync stop` command needs to pass the `SessionEnd` hook payload to the running daemon. Rather than building an IPC mechanism (socket, pipe), the stop command appends the event to an inbox JSONL file, then sends SIGTERM. The daemon reads the inbox during shutdown. This is simple and reliable.
+**Inbox file for IPC.** The session-end hook (`confab hook session-end`, alias `sync stop`) passes the provider's session_end event to the running daemon via `StopDaemonForProvider(providerName, externalID, ev)`. Rather than building an IPC mechanism (socket, pipe), the stop command appends the event to an inbox JSONL file, then sends SIGTERM. The daemon reads the inbox during shutdown. This is simple and reliable.
 
 ## Testing
 

@@ -22,7 +22,6 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/opencodetest"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/ConfabulousDev/confab/pkg/redactor"
-	"github.com/ConfabulousDev/confab/pkg/types"
 )
 
 // mockBackend tracks requests and provides configurable responses
@@ -238,59 +237,87 @@ func TestEngine_Init_NewSession(t *testing.T) {
 }
 
 // TestEngine_SendSessionEnd_DispatchesEvent verifies SendSessionEnd
-// marshals the hook payload and dispatches a "session_end" event with
-// the engine's externalID. Covers engine.go:381 — entirely 0% prior.
+// marshals the session-end event and dispatches a "session_end" event with
+// the engine's backend session id. The payload bytes are pinned per
+// provider shape: they are stored verbatim by the backend (kata 3gdk).
 func TestEngine_SendSessionEnd_DispatchesEvent(t *testing.T) {
+	cases := []struct {
+		name string
+		ev   *provider.SessionEndEvent
+		want string
+	}{
+		{
+			name: "claude",
+			ev:   &provider.SessionEndEvent{SessionID: "s", TranscriptPath: "/t", CWD: "/c", PermissionMode: "default", HookEventName: "SessionEnd", Reason: "exit"},
+			want: `{"session_id":"s","transcript_path":"/t","cwd":"/c","permission_mode":"default","hook_event_name":"SessionEnd","reason":"exit"}`,
+		},
+		{
+			name: "cursor",
+			ev:   &provider.SessionEndEvent{SessionID: "s", TranscriptPath: "/t", HookEventName: "SessionEnd", Reason: "completed"},
+			want: `{"session_id":"s","transcript_path":"/t","cwd":"","permission_mode":"","hook_event_name":"SessionEnd","reason":"completed"}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := newMockBackend(t)
+			server := httptest.NewServer(mock)
+			defer server.Close()
+
+			tmpDir, transcriptPath := setupTestEnv(t, server.URL)
+			os.WriteFile(transcriptPath, []byte(`{"type":"system"}`+"\n"), 0644)
+
+			engine := newEngineWithBackend(t, mustNewClient(t, server.URL, tmpDir), nil, EngineConfig{
+				ExternalID:     "send-session-end-test",
+				TranscriptPath: transcriptPath,
+				CWD:            tmpDir,
+			})
+			if err := engine.Init(); err != nil {
+				t.Fatalf("Init failed: %v", err)
+			}
+
+			ts := time.Date(2026, 5, 17, 12, 0, 0, 0, time.UTC)
+			if err := engine.SendSessionEnd(tc.ev, ts); err != nil {
+				t.Fatalf("SendSessionEnd: %v", err)
+			}
+
+			if len(mock.eventRequests) != 1 {
+				t.Fatalf("event request count = %d, want 1", len(mock.eventRequests))
+			}
+			got := mock.eventRequests[0]
+			if got.EventType != "session_end" {
+				t.Errorf("EventType = %q, want session_end", got.EventType)
+			}
+			if got.SessionID != "test-session-id" {
+				// Engine uses the backend's session ID, not the hook's.
+				t.Errorf("SessionID = %q, want test-session-id (engine's backend id)", got.SessionID)
+			}
+			if !got.Timestamp.Equal(ts) {
+				t.Errorf("Timestamp = %v, want %v", got.Timestamp, ts)
+			}
+			if string(got.Payload) != tc.want {
+				t.Errorf("payload = %s, want %s", got.Payload, tc.want)
+			}
+		})
+	}
+}
+
+// TestEngine_SendSessionEnd_NilEventIsNoOp: OpenCode sends no session_end
+// event, so a nil event makes no backend call.
+func TestEngine_SendSessionEnd_NilEventIsNoOp(t *testing.T) {
 	mock := newMockBackend(t)
 	server := httptest.NewServer(mock)
 	defer server.Close()
-
 	tmpDir, transcriptPath := setupTestEnv(t, server.URL)
 	os.WriteFile(transcriptPath, []byte(`{"type":"system"}`+"\n"), 0644)
-
-	engine := newEngineWithBackend(t, mustNewClient(t, server.URL, tmpDir), nil, EngineConfig{
-		ExternalID:     "send-session-end-test",
-		TranscriptPath: transcriptPath,
-		CWD:            tmpDir,
-	})
+	engine := newEngineWithBackend(t, mustNewClient(t, server.URL, tmpDir), nil, EngineConfig{ExternalID: "nil-event", TranscriptPath: transcriptPath, CWD: tmpDir})
 	if err := engine.Init(); err != nil {
 		t.Fatalf("Init failed: %v", err)
 	}
-
-	ts := time.Date(2026, 5, 17, 12, 0, 0, 0, time.UTC)
-	hookInput := &types.ClaudeHookInput{
-		SessionID:     "claude-session-uuid",
-		CWD:           "/work",
-		HookEventName: "SessionEnd",
-		Reason:        "user-exit",
+	if err := engine.SendSessionEnd(nil, time.Now()); err != nil {
+		t.Errorf("SendSessionEnd(nil) returned %v, want nil (no-op)", err)
 	}
-	if err := engine.SendSessionEnd(hookInput, ts); err != nil {
-		t.Fatalf("SendSessionEnd: %v", err)
-	}
-
-	if len(mock.eventRequests) != 1 {
-		t.Fatalf("event request count = %d, want 1", len(mock.eventRequests))
-	}
-	got := mock.eventRequests[0]
-	if got.EventType != "session_end" {
-		t.Errorf("EventType = %q, want session_end", got.EventType)
-	}
-	if got.SessionID != "test-session-id" {
-		// Engine uses the backend's session ID, not the hook's.
-		t.Errorf("SessionID = %q, want test-session-id (engine's backend id)", got.SessionID)
-	}
-	if !got.Timestamp.Equal(ts) {
-		t.Errorf("Timestamp = %v, want %v", got.Timestamp, ts)
-	}
-	// Payload must round-trip back to the original hook input.
-	var decoded types.ClaudeHookInput
-	if err := json.Unmarshal(got.Payload, &decoded); err != nil {
-		t.Fatalf("payload not valid JSON: %v", err)
-	}
-	if decoded.SessionID != hookInput.SessionID ||
-		decoded.HookEventName != hookInput.HookEventName ||
-		decoded.Reason != hookInput.Reason {
-		t.Errorf("payload round-trip mismatch: got %+v, want %+v", decoded, hookInput)
+	if len(mock.eventRequests) != 0 {
+		t.Errorf("nil event made %d event requests, want 0", len(mock.eventRequests))
 	}
 }
 
@@ -305,7 +332,7 @@ func TestEngine_SendSessionEnd_NotInitialized(t *testing.T) {
 	os.WriteFile(transcriptPath, []byte(`{"type":"system"}`+"\n"), 0644)
 	engine := newEngineWithBackend(t, mustNewClient(t, server.URL, tmpDir), nil, EngineConfig{ExternalID: "not-init", TranscriptPath: transcriptPath, CWD: tmpDir})
 	// No Init() call.
-	if err := engine.SendSessionEnd(&types.ClaudeHookInput{}, time.Now()); err != nil {
+	if err := engine.SendSessionEnd(&provider.SessionEndEvent{}, time.Now()); err != nil {
 		t.Errorf("SendSessionEnd on uninitialized engine returned %v, want nil (no-op)", err)
 	}
 	if len(mock.eventRequests) != 0 {

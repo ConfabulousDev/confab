@@ -40,9 +40,9 @@ func init() {
 func handleUserPromptSubmit(r io.Reader, w io.Writer) error {
 	logger.Info("UserPromptSubmit hook triggered")
 
-	defer writeClaudeHookResponse(w, true)
-
 	claude := provider.ClaudeCode{}
+	defer func() { _ = claude.WriteHookResponse(w, true, "") }()
+
 	launch, err := buildStandardLaunchArgs(claude, r)
 	if err != nil {
 		logger.Warn("Failed to read hook input: %v", err)

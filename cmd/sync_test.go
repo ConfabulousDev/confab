@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -365,9 +366,13 @@ func TestSessionEndFromReader(t *testing.T) {
 		inputJSON, _ := json.Marshal(hookInput)
 
 		// Should not error - handles missing daemon gracefully
-		err := sessionEndFromReader(strings.NewReader(string(inputJSON)))
+		var out bytes.Buffer
+		err := sessionEndFromReader(strings.NewReader(string(inputJSON)), &out)
 		if err != nil {
 			t.Fatalf("sessionEndFromReader failed: %v", err)
+		}
+		if out.String() != claudeSessionEndStdout {
+			t.Errorf("stdout = %q, want %q", out.String(), claudeSessionEndStdout)
 		}
 	})
 
@@ -387,9 +392,13 @@ func TestSessionEndFromReader(t *testing.T) {
 		inputJSON, _ := json.Marshal(hookInput)
 
 		// Should handle stale state gracefully
-		err := sessionEndFromReader(strings.NewReader(string(inputJSON)))
+		var out bytes.Buffer
+		err := sessionEndFromReader(strings.NewReader(string(inputJSON)), &out)
 		if err != nil {
 			t.Fatalf("sessionEndFromReader failed: %v", err)
+		}
+		if out.String() != claudeSessionEndStdout {
+			t.Errorf("stdout = %q, want %q", out.String(), claudeSessionEndStdout)
 		}
 	})
 
@@ -397,9 +406,13 @@ func TestSessionEndFromReader(t *testing.T) {
 		setupSyncTestEnv(t)
 
 		// Invalid JSON should not cause panic
-		err := sessionEndFromReader(strings.NewReader("not valid json"))
+		var out bytes.Buffer
+		err := sessionEndFromReader(strings.NewReader("not valid json"), &out)
 		if err != nil {
 			t.Fatalf("sessionEndFromReader should not return error: %v", err)
+		}
+		if out.String() != claudeSessionEndStdout {
+			t.Errorf("stdout = %q, want %q", out.String(), claudeSessionEndStdout)
 		}
 	})
 
@@ -412,9 +425,13 @@ func TestSessionEndFromReader(t *testing.T) {
 		}
 		inputJSON, _ := json.Marshal(hookInput)
 
-		err := sessionEndFromReader(strings.NewReader(string(inputJSON)))
+		var out bytes.Buffer
+		err := sessionEndFromReader(strings.NewReader(string(inputJSON)), &out)
 		if err != nil {
 			t.Fatalf("sessionEndFromReader should not return error: %v", err)
+		}
+		if out.String() != claudeSessionEndStdout {
+			t.Errorf("stdout = %q, want %q", out.String(), claudeSessionEndStdout)
 		}
 	})
 }

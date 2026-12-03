@@ -43,6 +43,13 @@ func (p Codex) ParseSessionHook(r io.Reader) (SessionStart, error) {
 	return SessionStart{ExternalID: in.SessionID, TranscriptPath: in.TranscriptPath, CWD: in.CWD}, nil
 }
 
+// ParseSessionEnd always fails: Codex fires Stop at every agent/turn boundary,
+// so confab installs no session-end hook for it and its daemons shut down via
+// parent-process liveness. r is not read. The error text is user-visible.
+func (Codex) ParseSessionEnd(io.Reader) (SessionEnd, error) {
+	return SessionEnd{}, fmt.Errorf("%w for codex; daemons shut down via parent-process liveness. Remove any [[hooks.Stop]] entry that invokes this command from ~/.codex/config.toml", ErrSessionEndNotUsed)
+}
+
 // ShouldSpawnForInput inspects the rollout file's session_meta to
 // decide whether the firing hook represents a user-initiated rollout
 // (true) or a subagent (false).

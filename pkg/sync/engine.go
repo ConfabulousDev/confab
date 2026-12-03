@@ -15,7 +15,6 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/ConfabulousDev/confab/pkg/redactor"
-	"github.com/ConfabulousDev/confab/pkg/types"
 )
 
 // Compile-time assertions that the tracker types satisfy the provider
@@ -617,19 +616,20 @@ func logGitRemotes(info *git.GitInfo) {
 		strings.Join(names, ", "), tracking)
 }
 
-// SendSessionEnd sends a session_end event to the backend
-func (e *Engine) SendSessionEnd(hookInput *types.ClaudeHookInput, timestamp time.Time) error {
+// SendSessionEnd sends a session_end event to the backend. A nil ev (OpenCode)
+// or an uninitialized engine is a no-op.
+func (e *Engine) SendSessionEnd(ev *provider.SessionEndEvent, timestamp time.Time) error {
 	if !e.initialized || e.sessionID == "" {
 		return nil // Nothing to send if not initialized
 	}
 
-	if hookInput == nil {
+	if ev == nil {
 		return nil
 	}
 
-	payload, err := json.Marshal(hookInput)
+	payload, err := json.Marshal(ev)
 	if err != nil {
-		return fmt.Errorf("failed to marshal hook input: %w", err)
+		return fmt.Errorf("failed to marshal session_end payload: %w", err)
 	}
 
 	if err := e.backend.SendEvent(e.sessionID, "session_end", timestamp, payload); err != nil {

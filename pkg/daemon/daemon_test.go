@@ -8,11 +8,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	stdsync "sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/ConfabulousDev/confab/pkg/sync"
 	"github.com/ConfabulousDev/confab/pkg/types"
 )
@@ -241,7 +243,7 @@ func TestWriteInboxEvent(t *testing.T) {
 	tmpDir := t.TempDir()
 	inboxPath := filepath.Join(tmpDir, "test.inbox.jsonl")
 
-	hookInput := &types.ClaudeHookInput{
+	ev := &provider.SessionEndEvent{
 		SessionID:      "test-session-123",
 		TranscriptPath: "/path/to/transcript.jsonl",
 		CWD:            "/work/dir",
@@ -250,7 +252,7 @@ func TestWriteInboxEvent(t *testing.T) {
 	}
 
 	// Write event
-	err := writeInboxEvent(inboxPath, "session_end", hookInput)
+	err := writeInboxEvent(inboxPath, "session_end", ev)
 	if err != nil {
 		t.Fatalf("failed to write inbox event: %v", err)
 	}
@@ -262,7 +264,7 @@ func TestWriteInboxEvent(t *testing.T) {
 	}
 
 	// Parse and verify
-	var event types.InboxEvent
+	var event inboxEvent
 	if err := json.Unmarshal(data[:len(data)-1], &event); err != nil { // -1 to remove newline
 		t.Fatalf("failed to parse inbox event: %v", err)
 	}
@@ -271,13 +273,10 @@ func TestWriteInboxEvent(t *testing.T) {
 		t.Errorf("expected Type 'session_end', got %q", event.Type)
 	}
 	if event.HookInput == nil {
-		t.Fatal("expected ClaudeHookInput to be set")
+		t.Fatal("expected HookInput to be set")
 	}
-	if event.HookInput.SessionID != "test-session-123" {
-		t.Errorf("expected SessionID 'test-session-123', got %q", event.HookInput.SessionID)
-	}
-	if event.HookInput.Reason != "test_reason" {
-		t.Errorf("expected Reason 'test_reason', got %q", event.HookInput.Reason)
+	if *event.HookInput != *ev {
+		t.Errorf("HookInput = %+v, want %+v", *event.HookInput, *ev)
 	}
 }
 
@@ -287,11 +286,11 @@ func TestWriteInboxEvent_MultipleEvents(t *testing.T) {
 
 	// Write multiple events
 	for i := 0; i < 3; i++ {
-		hookInput := &types.ClaudeHookInput{
+		ev := &provider.SessionEndEvent{
 			SessionID: "session-" + string(rune('A'+i)),
 			Reason:    "reason-" + string(rune('1'+i)),
 		}
-		if err := writeInboxEvent(inboxPath, "session_end", hookInput); err != nil {
+		if err := writeInboxEvent(inboxPath, "session_end", ev); err != nil {
 			t.Fatalf("failed to write event %d: %v", i, err)
 		}
 	}
@@ -306,6 +305,139 @@ func TestWriteInboxEvent_MultipleEvents(t *testing.T) {
 	}
 	if lines != 3 {
 		t.Errorf("expected 3 lines, got %d", lines)
+	}
+}
+
+// legacyInboxEvent is a frozen copy of the inbox line shape every binary
+// before kata 3gdk wrote and read (types.InboxEvent carrying a
+// *types.ClaudeHookInput). A daemon from an older binary keeps reading the
+// inbox a newer hook writes after an auto-update, and vice versa, so the two
+// shapes must stay interchangeable.
+type legacyInboxEvent struct {
+	Type      string                 `json:"type"`
+	Timestamp time.Time              `json:"timestamp"`
+	HookInput *types.ClaudeHookInput `json:"hook_input,omitempty"`
+}
+
+// TestInboxCompat_NewHookOldDaemon: a line written by the new hook decodes
+// into the old daemon's shape with every field intact, and the old daemon
+// would marshal the byte-identical backend session_end payload.
+func TestInboxCompat_NewHookOldDaemon(t *testing.T) {
+	inboxPath := filepath.Join(t.TempDir(), "compat.inbox.jsonl")
+	ev := &provider.SessionEndEvent{
+		SessionID:      "sess-1",
+		TranscriptPath: "/t.jsonl",
+		CWD:            "/c",
+		PermissionMode: "default",
+		HookEventName:  "SessionEnd",
+		Reason:         "exit",
+	}
+	if err := writeInboxEvent(inboxPath, "session_end", ev); err != nil {
+		t.Fatalf("writeInboxEvent: %v", err)
+	}
+	data, err := os.ReadFile(inboxPath)
+	if err != nil {
+		t.Fatalf("read inbox: %v", err)
+	}
+
+	var old legacyInboxEvent
+	if err := json.Unmarshal(data[:len(data)-1], &old); err != nil {
+		t.Fatalf("old daemon could not decode the new inbox line: %v", err)
+	}
+	if old.Type != "session_end" || old.Timestamp.IsZero() || old.HookInput == nil {
+		t.Fatalf("old daemon decoded %+v, want type session_end, a timestamp and a hook_input", old)
+	}
+	wantOld := types.ClaudeHookInput{
+		SessionID:      "sess-1",
+		TranscriptPath: "/t.jsonl",
+		CWD:            "/c",
+		PermissionMode: "default",
+		HookEventName:  "SessionEnd",
+		Reason:         "exit",
+	}
+	if old.HookInput.SessionID != wantOld.SessionID ||
+		old.HookInput.TranscriptPath != wantOld.TranscriptPath ||
+		old.HookInput.CWD != wantOld.CWD ||
+		old.HookInput.PermissionMode != wantOld.PermissionMode ||
+		old.HookInput.HookEventName != wantOld.HookEventName ||
+		old.HookInput.Reason != wantOld.Reason {
+		t.Errorf("old daemon hook_input = %+v, want %+v", *old.HookInput, wantOld)
+	}
+
+	oldPayload, err := json.Marshal(old.HookInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPayload, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(oldPayload) != string(newPayload) {
+		t.Errorf("backend payload differs between old and new daemon:\nold %s\nnew %s", oldPayload, newPayload)
+	}
+}
+
+// TestInboxCompat_OldHookNewDaemon: lines exactly as the pre-3gdk hook wrote
+// them (Claude's full payload, and Cursor's hand-built one) are read by the
+// new daemon with every field populated.
+func TestInboxCompat_OldHookNewDaemon(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
+	d := &Daemon{
+		externalID: "compat-old-hook",
+		state:      NewStateForProvider("", "compat-old-hook", "/path", "/cwd", 0),
+	}
+	if err := os.MkdirAll(filepath.Dir(d.state.InboxPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const claudeLine = `{"type":"session_end","timestamp":"2026-12-03T10:00:00Z","hook_input":{"session_id":"s","transcript_path":"/t","cwd":"/c","permission_mode":"default","hook_event_name":"SessionEnd","reason":"exit"}}`
+	const cursorLine = `{"type":"session_end","timestamp":"2026-12-03T10:00:01Z","hook_input":{"session_id":"cur","transcript_path":"/ct","cwd":"","permission_mode":"","hook_event_name":"SessionEnd","reason":"completed"}}`
+	if err := os.WriteFile(d.state.InboxPath, []byte(claudeLine+"\n"+cursorLine+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	events := d.readInboxEvents()
+	if len(events) != 2 {
+		t.Fatalf("expected 2 events, got %d", len(events))
+	}
+	want := []provider.SessionEndEvent{
+		{SessionID: "s", TranscriptPath: "/t", CWD: "/c", PermissionMode: "default", HookEventName: "SessionEnd", Reason: "exit"},
+		{SessionID: "cur", TranscriptPath: "/ct", HookEventName: "SessionEnd", Reason: "completed"},
+	}
+	wantTS := []time.Time{
+		time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 3, 10, 0, 1, 0, time.UTC),
+	}
+	for i, ev := range events {
+		if ev.Type != "session_end" {
+			t.Errorf("event %d Type = %q, want session_end", i, ev.Type)
+		}
+		if !ev.Timestamp.Equal(wantTS[i]) {
+			t.Errorf("event %d Timestamp = %v, want %v", i, ev.Timestamp, wantTS[i])
+		}
+		if ev.HookInput == nil || *ev.HookInput != want[i] {
+			t.Errorf("event %d HookInput = %+v, want %+v", i, ev.HookInput, want[i])
+		}
+	}
+}
+
+// TestInboxLineGolden pins the exact bytes of an inbox line (minus the
+// timestamp value), so key names and order cannot drift.
+func TestInboxLineGolden(t *testing.T) {
+	inboxPath := filepath.Join(t.TempDir(), "golden.inbox.jsonl")
+	ev := &provider.SessionEndEvent{SessionID: "s", TranscriptPath: "/t", CWD: "/c", PermissionMode: "default", HookEventName: "SessionEnd", Reason: "exit"}
+	if err := writeInboxEvent(inboxPath, "session_end", ev); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(inboxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := string(data)
+	const prefix = `{"type":"session_end","timestamp":"`
+	const suffix = `","hook_input":{"session_id":"s","transcript_path":"/t","cwd":"/c","permission_mode":"default","hook_event_name":"SessionEnd","reason":"exit"}}` + "\n"
+	if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, suffix) {
+		t.Errorf("inbox line = %q, want %q<timestamp>%q", line, prefix, suffix)
 	}
 }
 
@@ -327,10 +459,10 @@ func TestDaemon_ReadInboxEvents(t *testing.T) {
 	}
 
 	// Write some events to inbox
-	hookInput1 := &types.ClaudeHookInput{SessionID: "session-1", Reason: "reason1"}
-	hookInput2 := &types.ClaudeHookInput{SessionID: "session-2", Reason: "reason2"}
-	writeInboxEvent(d.state.InboxPath, "session_end", hookInput1)
-	writeInboxEvent(d.state.InboxPath, "other_event", hookInput2)
+	ev1 := &provider.SessionEndEvent{SessionID: "session-1", Reason: "reason1"}
+	ev2 := &provider.SessionEndEvent{SessionID: "session-2", Reason: "reason2"}
+	writeInboxEvent(d.state.InboxPath, "session_end", ev1)
+	writeInboxEvent(d.state.InboxPath, "other_event", ev2)
 
 	// Read events
 	events := d.readInboxEvents()
@@ -593,14 +725,14 @@ func TestShutdownTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to resolve inbox path: %v", err)
 	}
-	hookInput := &types.ClaudeHookInput{
+	sessionEnd := &provider.SessionEndEvent{
 		SessionID:      externalID,
 		TranscriptPath: transcriptPath,
 		CWD:            tmpDir,
 		Reason:         "test",
 		HookEventName:  "SessionEnd",
 	}
-	if err := writeInboxEvent(inboxPath, "session_end", hookInput); err != nil {
+	if err := writeInboxEvent(inboxPath, "session_end", sessionEnd); err != nil {
 		t.Fatalf("failed to write inbox event: %v", err)
 	}
 

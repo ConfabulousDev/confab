@@ -46,10 +46,8 @@ func runCursorSessionStart(t *testing.T, in []byte) error {
 
 func runCursorSessionEnd(t *testing.T, in []byte) error {
 	t.Helper()
-	orig := hookProviderName
-	hookProviderName = provider.NameCursor
-	defer func() { hookProviderName = orig }()
-	return sessionEndFromReader(bytes.NewReader(in))
+	_, err := runSessionEndAs(t, provider.NameCursor, in)
+	return err
 }
 
 // cursorSessionStartJSON builds a realistic Cursor sessionStart payload:
@@ -178,10 +176,9 @@ func TestCursorHook_SessionStart_NoWorkspaceRootNoSpawn(t *testing.T) {
 	}
 }
 
-// TestCursorHook_SessionEnd_StopsCursorDaemon confirms session-end routes to
-// StopDaemonForProvider(NameCursor, ...). The daemon state lives under the
-// cursor provider, so the Claude-only StopDaemon would never find it; the
-// stop must succeed (the running PID is signalled, state removed).
+// TestCursorHook_SessionEnd_StopsCursorDaemon confirms session-end stops the
+// daemon under the cursor provider namespace (kata 3gdk: the handler always
+// uses the resolved provider's name, never a claude-code default).
 func TestCursorHook_SessionEnd_StopsCursorDaemon(t *testing.T) {
 	const sessionID = "cursor-end-bbb"
 	_, transcriptPath := setupCursorHookEnv(t, sessionID)
@@ -204,9 +201,8 @@ func TestCursorHook_SessionEnd_StopsCursorDaemon(t *testing.T) {
 		t.Fatalf("save cursor state: %v", err)
 	}
 
-	// Sanity: the Claude-keyed lookup must NOT see the cursor daemon. This
-	// is exactly why an explicit cursor route is required — the default
-	// StopDaemon (hardcoded claude-code) would never find it.
+	// Sanity: the Claude-keyed lookup must NOT see the cursor daemon, so a
+	// stop under the claude-code namespace would never find it.
 	if st, _ := daemon.LoadStateForProvider(provider.NameClaudeCode, sessionID); st != nil {
 		t.Fatal("precondition failed: cursor state leaked into claude-code provider namespace")
 	}
@@ -217,9 +213,8 @@ func TestCursorHook_SessionEnd_StopsCursorDaemon(t *testing.T) {
 	}
 
 	// The cursor daemon was found + signalled under the cursor namespace:
-	// the inbox event (carrying the session_end + reason) was written, which
-	// only StopDaemonForProvider(NameCursor, ...) does. A failed lookup would
-	// not have produced the inbox file.
+	// the inbox event (carrying the session_end + reason) was written. A
+	// failed lookup would not have produced the inbox file.
 	st, err := daemon.LoadStateForProvider(provider.NameCursor, sessionID)
 	if err != nil {
 		t.Fatalf("reload cursor state: %v", err)
