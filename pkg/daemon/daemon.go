@@ -83,9 +83,6 @@ type Daemon struct {
 
 	state               *State
 	engine              *pkgsync.Engine
-	stopCh              chan struct{}
-	stopOnce            sync.Once
-	doneCh              chan struct{}
 	consecutiveNotFound int // tracks consecutive 404 errors for session deletion detection
 
 	// skipFinalSync is set when the daemon exits because sync is disabled
@@ -167,16 +164,14 @@ func New(cfg Config) *Daemon {
 		parentPID:      cfg.ParentPID,
 		syncInterval:   interval,
 		syncJitter:     jitter,
-		stopCh:         make(chan struct{}),
-		doneCh:         make(chan struct{}),
 		parentDeathCh:  make(chan struct{}),
 	}
 }
 
 // monitorParent polls the parent PID at parentCheckInterval and closes
 // parentDeathCh when it detects the parent has exited. Returns when the
-// context is cancelled, when stopCh is closed, or when parent death is
-// detected (after closing the channel). CF-549 R6: moved out of the sync
+// context is cancelled (Run cancels it on every return path) or when parent
+// death is detected (after closing the channel). CF-549 R6: moved out of the sync
 // main loop so a hung SyncAll cannot delay shutdown.
 func (d *Daemon) monitorParent(ctx context.Context) {
 	ticker := time.NewTicker(parentCheckInterval)
@@ -184,8 +179,6 @@ func (d *Daemon) monitorParent(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			return
-		case <-d.stopCh:
 			return
 		case <-ticker.C:
 			if !isProcessRunning(d.parentPID) {
@@ -197,7 +190,9 @@ func (d *Daemon) monitorParent(ctx context.Context) {
 	}
 }
 
-// Run starts the daemon and blocks until stopped
+// Run starts the daemon and blocks until it shuts down: on ctx cancellation
+// (how callers and tests stop it), a termination signal, parent exit, sync
+// being disabled, or the backend session being deleted.
 func (d *Daemon) Run(ctx context.Context) error {
 	// Set session context for all log lines
 	logger.SetSession(d.externalID, "")
@@ -320,10 +315,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 			timer.Stop()
 			return d.shutdown("context cancelled")
 
-		case <-d.stopCh:
-			timer.Stop()
-			return d.shutdown("stop requested")
-
 		case sig := <-sigCh:
 			timer.Stop()
 			return d.shutdown(fmt.Sprintf("signal %v", sig))
@@ -414,8 +405,6 @@ func (d *Daemon) waitForTranscript(ctx context.Context, sigCh chan os.Signal) er
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("context cancelled while waiting for transcript")
-		case <-d.stopCh:
-			return fmt.Errorf("stop requested while waiting for transcript")
 		case sig := <-sigCh:
 			return fmt.Errorf("received signal %v while waiting for transcript", sig)
 		case <-timeout:
@@ -526,17 +515,7 @@ func (d *Daemon) tryInit() error {
 // on the next cycle. The user may have re-authenticated with a new API key.
 func (d *Daemon) resetEngineOnAuthFailure() {
 	logger.Info("Auth failed, will re-read config on next cycle")
-	if d.engine != nil {
-		d.engine.Reset()
-	}
 	d.engine = nil
-}
-
-// Stop signals the daemon to stop. Safe to call multiple times.
-func (d *Daemon) Stop() {
-	d.stopOnce.Do(func() {
-		close(d.stopCh)
-	})
 }
 
 // isSyncDisabled reads the global sync_disabled flag, treating a read error
@@ -561,8 +540,6 @@ func (d *Daemon) shutdownSyncDisabled() error {
 
 // shutdown performs final sync and cleanup
 func (d *Daemon) shutdown(reason string) error {
-	defer close(d.doneCh)
-
 	logger.Info("Daemon shutting down: reason=%s", reason)
 
 	// Stop the OpenCode collectors (root + every CF-538 descendant) and wait

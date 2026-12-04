@@ -127,8 +127,8 @@ SyncAll() loop:
 ## Invariants
 
 - **Chunks must not exceed 14MB** (`DefaultMaxChunkBytes`). The backend rejects larger payloads. The limit is 14MB not 16MB to leave headroom for JSON encoding overhead.
-- **`Init()` must be called before `SyncAll()`.** The engine needs a backend session ID and initial sync state.
-- **After upload failure, state must be refreshed from backend** (`refreshStateFromBackend`). This handles the case where the server received and stored data but the client timed out before receiving the response. Without refresh, the client would re-upload duplicate lines. `applyBackendFiles` is the shared path for initial and refreshed backend file state. A refresh updates tracked entries **in place** (`LastSyncedLine` = backend, `ByteOffset` = 0; `Path`/`Type`/`CodexRollout` and the `*TrackedFile` pointer are kept), so a refresh mid-`SyncAll` doesn't orphan the pointers the BFS loop still holds.
+- **`Init()` must be called before `SyncAll()`.** The engine needs a backend session ID and initial sync state. `IsInitialized()` is exactly "has a backend session ID"; an init response with an empty `session_id` is an `Init` error, so the daemon retries rather than syncing to nowhere.
+- **After upload failure, state must be refreshed from backend** (`refreshStateFromBackend`). This handles the case where the server received and stored data but the client timed out before receiving the response. Without refresh, the client would re-upload duplicate lines. `FileTracker.InitFromBackendState` is the shared path for initial and refreshed backend file state. A refresh updates tracked entries **in place** (`LastSyncedLine` = backend, `ByteOffset` = 0; `Path`/`Type`/`CodexRollout` and the `*TrackedFile` pointer are kept), so a refresh mid-`SyncAll` doesn't orphan the pointers the BFS loop still holds.
 - **Agent discovery uses BFS with cycle detection.** The `knownAgentIDs` set prevents infinite loops when agents reference each other. Max 10 BFS iterations as a safety bound.
 - **Redaction must happen in `ReadChunk()` before lines leave the tracker.** Never upload unredacted content. The same call site covers Claude transcripts, Claude agent files, and Codex rollouts; `redactor.RedactJSONLine` is JSON-shape-agnostic, so no per-provider branching is needed.
 - **Metadata is extracted before redaction, then redacted.** Summaries and first user messages need the original text for meaningful extraction, but must be redacted before upload.
@@ -160,7 +160,8 @@ SyncAll() loop:
 go test ./pkg/sync/...
 ```
 
-- **`NewWithBackend()`** allows injecting a mock backend/client for unit tests
+- **`NewWithBackend()`** takes the backend and redactor directly; `New` builds both from an `UploadConfig` and delegates to it
+- **`backendtest.SyncBackend`** is the mock sync API shared with `pkg/daemon` tests; `engine_test.go` wraps it in `mockBackend` to decode the recorded bodies into this package's request types
 - **`engine_test.go` / `tracker_test.go`** — unit tests for incremental sync, agent discovery, byte offsets, chunking
 - **`integration_test.go`** — full engine lifecycle with mock HTTP backend: init, multi-cycle sync, agent discovery, error recovery, large files, chunk size limits
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/daemon"
+	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/ConfabulousDev/confab/pkg/types"
 )
 
@@ -48,7 +49,7 @@ func setupTestState(t *testing.T, claudeSessionID, confabSessionID string) func(
 	}
 
 	// Create state with ConfabSessionID
-	state := daemon.NewStateForProvider("", claudeSessionID, "/fake/transcript.jsonl", "/fake/cwd", 0)
+	state := daemon.NewStateForProvider(provider.NameClaudeCode, claudeSessionID, "/fake/transcript.jsonl", "/fake/cwd", 0)
 	state.ConfabSessionID = confabSessionID
 	if err := state.Save(); err != nil {
 		t.Fatalf("Failed to save test state: %v", err)

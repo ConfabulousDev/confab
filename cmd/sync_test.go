@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ConfabulousDev/confab/pkg/daemon"
+	"github.com/ConfabulousDev/confab/pkg/provider"
 )
 
 // setupSyncTestEnv creates temp directories and sets env vars for sync tests.
@@ -43,30 +44,18 @@ func testTranscriptPath(tmpDir string) string {
 	return filepath.Join(tmpDir, ".claude", "projects", "test", "transcript.jsonl")
 }
 
-// createFakeDaemonState creates a state file for testing.
+// createFakeDaemonState saves a claude-code daemon state file for sessionID.
 // If pid is 0, uses a non-existent PID to simulate a stale daemon.
 func createFakeDaemonState(t *testing.T, tmpDir, sessionID string, pid int) {
 	t.Helper()
-	syncDir := filepath.Join(tmpDir, ".confab", "sync")
-
 	if pid == 0 {
 		// Use a PID that definitely doesn't exist
 		pid = 999999
 	}
-
-	state := map[string]any{
-		"external_id":     sessionID,
-		"transcript_path": testTranscriptPath(tmpDir),
-		"cwd":             tmpDir,
-		"pid":             pid,
-		"started_at":      time.Now().Format(time.RFC3339Nano),
-	}
-	data, err := json.Marshal(state)
-	if err != nil {
-		t.Fatalf("failed to marshal state: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(syncDir, sessionID+".json"), data, 0644); err != nil {
-		t.Fatalf("failed to write state file: %v", err)
+	state := daemon.NewStateForProvider(provider.NameClaudeCode, sessionID, testTranscriptPath(tmpDir), tmpDir, 0)
+	state.PID = pid
+	if err := state.Save(); err != nil {
+		t.Fatalf("failed to save state: %v", err)
 	}
 }
 

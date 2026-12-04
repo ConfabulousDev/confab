@@ -196,7 +196,7 @@ func TestDaemonOpenCodeChildSidechainSync(t *testing.T) {
 	const rootID = "ses_root_cf538"
 	const childID = "ses_child_cf538"
 	mock := newMockBackend(t)
-	mock.caps = &sync.Capabilities{OpencodeSubagents: true}
+	mock.Caps = &sync.Capabilities{OpencodeSubagents: true}
 	backend := httptest.NewServer(mock)
 	defer backend.Close()
 
@@ -256,7 +256,7 @@ func TestDaemonOpenCodeChildRegisteredOnlyOnceMaterialized(t *testing.T) {
 	const childID = "ses_child_azde"
 	logDir := logger.SetupForTesting(t)
 	mock := newMockBackend(t)
-	mock.caps = &sync.Capabilities{OpencodeSubagents: true}
+	mock.Caps = &sync.Capabilities{OpencodeSubagents: true}
 	backend := httptest.NewServer(mock)
 	defer backend.Close()
 
@@ -319,7 +319,7 @@ func TestDaemonOpenCodeChildSidechainCapabilityGated(t *testing.T) {
 	const rootID = "ses_root_gated"
 	const childID = "ses_child_gated"
 	mock := newMockBackend(t)
-	mock.caps = &sync.Capabilities{OpencodeSubagents: false}
+	mock.Caps = &sync.Capabilities{OpencodeSubagents: false}
 	backend := httptest.NewServer(mock)
 	defer backend.Close()
 
@@ -352,7 +352,7 @@ func TestDaemonOpenCodeChildShutdownCancelsAllCollectors(t *testing.T) {
 	const childA = "ses_child_A_shutdown"
 	const childB = "ses_child_B_shutdown"
 	mock := newMockBackend(t)
-	mock.caps = &sync.Capabilities{OpencodeSubagents: true}
+	mock.Caps = &sync.Capabilities{OpencodeSubagents: true}
 	backend := httptest.NewServer(mock)
 	defer backend.Close()
 
@@ -412,15 +412,12 @@ func TestDaemonOpenCodeChildSidechainResume(t *testing.T) {
 	const rootID = "ses_root_resume"
 	const childID = "ses_child_resume"
 	mock := newMockBackend(t)
-	mock.caps = &sync.Capabilities{OpencodeSubagents: true}
+	mock.Caps = &sync.Capabilities{OpencodeSubagents: true}
 	// Pre-seed the backend's known files so it reports the child file already
 	// has 1 line synced; resume must respect that.
-	mock.initResponse = &sync.InitResponse{
-		SessionID: "test-session-id",
-		Files: map[string]sync.FileState{
-			"messages.jsonl": {LastSyncedLine: 0},
-			"opencode/" + childID + "/messages.jsonl": {LastSyncedLine: 1},
-		},
+	mock.initResponse.Files = map[string]sync.FileState{
+		"messages.jsonl": {LastSyncedLine: 0},
+		"opencode/" + childID + "/messages.jsonl": {LastSyncedLine: 1},
 	}
 	backend := httptest.NewServer(mock)
 	defer backend.Close()

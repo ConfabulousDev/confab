@@ -1,15 +1,19 @@
 package daemon
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/ConfabulousDev/confab/pkg/provider"
 )
 
 func TestNewStateForProvider(t *testing.T) {
-	state := NewStateForProvider("", "ext-123", "/path/to/transcript.jsonl", "/work/dir", 0)
+	state := NewStateForProvider("claude-code", "ext-123", "/path/to/transcript.jsonl", "/work/dir", 0)
 
 	if state.ExternalID != "ext-123" {
 		t.Errorf("expected ExternalID 'ext-123', got %q", state.ExternalID)
@@ -66,7 +70,7 @@ func TestState_LegacyServerURLFieldIgnored(t *testing.T) {
 }
 
 func TestNewStateForProvider_WithParentPID(t *testing.T) {
-	state := NewStateForProvider("", "ext-456", "/path/to/transcript.jsonl", "/work/dir", 12345)
+	state := NewStateForProvider("claude-code", "ext-456", "/path/to/transcript.jsonl", "/work/dir", 12345)
 
 	if state.ParentPID != 12345 {
 		t.Errorf("expected ParentPID 12345, got %d", state.ParentPID)
@@ -83,20 +87,20 @@ func TestState_SaveAndLoad(t *testing.T) {
 	defer os.Setenv("HOME", origHome)
 
 	// Create and save state
-	state := NewStateForProvider("", "test-external-id", "/path/to/transcript.jsonl", "/work/dir", 0)
+	state := NewStateForProvider("claude-code", "test-external-id", "/path/to/transcript.jsonl", "/work/dir", 0)
 
 	if err := state.Save(); err != nil {
 		t.Fatalf("failed to save state: %v", err)
 	}
 
 	// Verify file was created
-	statePath := filepath.Join(tmpDir, ".confab", "sync", "test-external-id.json")
+	statePath := filepath.Join(tmpDir, ".confab", "sync", "claude-code", "test-external-id.json")
 	if _, err := os.Stat(statePath); err != nil {
 		t.Fatalf("state file not created: %v", err)
 	}
 
 	// Load state
-	loaded, err := LoadStateForProvider("", "test-external-id")
+	loaded, err := LoadStateForProvider("claude-code", "test-external-id")
 	if err != nil {
 		t.Fatalf("failed to load state: %v", err)
 	}
@@ -113,84 +117,35 @@ func TestState_SaveAndLoad(t *testing.T) {
 	}
 }
 
-func TestState_SaveAndLoadForProvider(t *testing.T) {
-	tmpDir := t.TempDir()
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpDir)
-	defer os.Setenv("HOME", origHome)
+// TestState_SaveAndLoadForEveryProvider round-trips a state file under each
+// provider's namespace: ~/.confab/sync/<provider>/<id>.json.
+func TestState_SaveAndLoadForEveryProvider(t *testing.T) {
+	for _, name := range []string{"claude-code", "codex", "opencode", "cursor"} {
+		t.Run(name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			t.Setenv("HOME", tmpDir)
 
-	state := NewStateForProvider("codex", "test-external-id", "/path/to/rollout.jsonl", "/work/dir", 0)
-	if err := state.Save(); err != nil {
-		t.Fatalf("failed to save state: %v", err)
-	}
+			state := NewStateForProvider(name, "test-external-id", "/path/to/transcript.jsonl", "/work/dir", 0)
+			if err := state.Save(); err != nil {
+				t.Fatalf("failed to save state: %v", err)
+			}
 
-	statePath := filepath.Join(tmpDir, ".confab", "sync", "codex", "test-external-id.json")
-	if _, err := os.Stat(statePath); err != nil {
-		t.Fatalf("state file not created: %v", err)
-	}
+			statePath := filepath.Join(tmpDir, ".confab", "sync", name, "test-external-id.json")
+			if _, err := os.Stat(statePath); err != nil {
+				t.Fatalf("state file not created at the namespaced path: %v", err)
+			}
 
-	loaded, err := LoadStateForProvider("codex", "test-external-id")
-	if err != nil {
-		t.Fatalf("failed to load state: %v", err)
-	}
-	if loaded == nil {
-		t.Fatal("loaded state is nil")
-	}
-	if loaded.Provider != "codex" {
-		t.Fatalf("Provider = %q", loaded.Provider)
-	}
-}
-
-func TestState_LoadClaudeProviderFallsBackToLegacyPath(t *testing.T) {
-	tmpDir := t.TempDir()
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpDir)
-	defer os.Setenv("HOME", origHome)
-
-	state := NewStateForProvider("", "legacy-claude-id", "/path/to/transcript.jsonl", "/work/dir", 0)
-	if err := state.Save(); err != nil {
-		t.Fatalf("failed to save legacy state: %v", err)
-	}
-
-	loaded, err := LoadStateForProvider("claude-code", "legacy-claude-id")
-	if err != nil {
-		t.Fatalf("failed to load fallback state: %v", err)
-	}
-	if loaded == nil {
-		t.Fatal("loaded state is nil")
-	}
-	if loaded.ExternalID != "legacy-claude-id" {
-		t.Fatalf("ExternalID = %q", loaded.ExternalID)
-	}
-}
-
-func TestState_LoadClaudeProviderPrefersRunningLegacyOverStaleNamespaced(t *testing.T) {
-	tmpDir := t.TempDir()
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpDir)
-	defer os.Setenv("HOME", origHome)
-
-	stale := NewStateForProvider("claude-code", "same-id", "/stale", "/cwd", 0)
-	stale.PID = 999999
-	if err := stale.Save(); err != nil {
-		t.Fatalf("failed to save namespaced state: %v", err)
-	}
-
-	legacy := NewStateForProvider("", "same-id", "/legacy", "/cwd", 0)
-	legacy.PID = os.Getpid()
-	if err := legacy.Save(); err != nil {
-		t.Fatalf("failed to save legacy state: %v", err)
-	}
-
-	loaded, err := LoadStateForProvider("claude-code", "same-id")
-	if err != nil {
-		t.Fatalf("failed to load state: %v", err)
-	}
-	if loaded == nil {
-		t.Fatal("loaded state is nil")
-	}
-	if loaded.TranscriptPath != "/legacy" {
-		t.Fatalf("TranscriptPath = %q, want legacy running state", loaded.TranscriptPath)
+			loaded, err := LoadStateForProvider(name, "test-external-id")
+			if err != nil {
+				t.Fatalf("failed to load state: %v", err)
+			}
+			if loaded == nil {
+				t.Fatal("loaded state is nil")
+			}
+			if loaded.Provider != name {
+				t.Fatalf("Provider = %q, want %q", loaded.Provider, name)
+			}
+		})
 	}
 }
 
@@ -204,7 +159,7 @@ func TestState_LoadNonExistent(t *testing.T) {
 	defer os.Setenv("HOME", origHome)
 
 	// Load non-existent state
-	state, err := LoadStateForProvider("", "non-existent-id")
+	state, err := LoadStateForProvider("claude-code", "non-existent-id")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -223,13 +178,13 @@ func TestState_Delete(t *testing.T) {
 	defer os.Setenv("HOME", origHome)
 
 	// Create and save state
-	state := NewStateForProvider("", "delete-test-id", "/path", "/cwd", 0)
+	state := NewStateForProvider("claude-code", "delete-test-id", "/path", "/cwd", 0)
 	if err := state.Save(); err != nil {
 		t.Fatalf("failed to save state: %v", err)
 	}
 
 	// Verify file exists
-	statePath := filepath.Join(tmpDir, ".confab", "sync", "delete-test-id.json")
+	statePath := filepath.Join(tmpDir, ".confab", "sync", "claude-code", "delete-test-id.json")
 	if _, err := os.Stat(statePath); err != nil {
 		t.Fatalf("state file not created: %v", err)
 	}
@@ -246,7 +201,7 @@ func TestState_Delete(t *testing.T) {
 }
 
 func TestState_IsDaemonRunning(t *testing.T) {
-	state := NewStateForProvider("", "ext-id", "/path", "/cwd", 0)
+	state := NewStateForProvider("claude-code", "ext-id", "/path", "/cwd", 0)
 
 	// Current process should be running
 	if !state.IsDaemonRunning() {
@@ -301,32 +256,6 @@ func TestIsProcessRunning_WithRealSubprocess(t *testing.T) {
 	}
 }
 
-func TestState_IsParentRunning(t *testing.T) {
-	// With parent PID set to current process, should be running
-	state := NewStateForProvider("", "ext-id", "/path", "/cwd", os.Getpid())
-	if !state.IsParentRunning() {
-		t.Error("expected parent to be running (current process)")
-	}
-
-	// Non-existent PID should not be running
-	state.ParentPID = 999999999
-	if state.IsParentRunning() {
-		t.Error("expected parent to not be running (non-existent PID)")
-	}
-
-	// Zero PID (no parent monitoring) should return false
-	state.ParentPID = 0
-	if state.IsParentRunning() {
-		t.Error("expected parent to not be running (zero PID)")
-	}
-
-	// Negative PID should return false
-	state.ParentPID = -1
-	if state.IsParentRunning() {
-		t.Error("expected parent to not be running (negative PID)")
-	}
-}
-
 func TestListAllStates(t *testing.T) {
 	// Create temp directory for test
 	tmpDir := t.TempDir()
@@ -337,13 +266,13 @@ func TestListAllStates(t *testing.T) {
 	defer os.Setenv("HOME", origHome)
 
 	// Create a few states
-	state1 := NewStateForProvider("", "list-test-1", "/path1", "/cwd1", 0)
+	state1 := NewStateForProvider("claude-code", "list-test-1", "/path1", "/cwd1", 0)
 	state1.Save()
 
-	state2 := NewStateForProvider("", "list-test-2", "/path2", "/cwd2", 0)
+	state2 := NewStateForProvider("codex", "list-test-2", "/path2", "/cwd2", 0)
 	state2.Save()
 
-	state3 := NewStateForProvider("", "list-test-3", "/path3", "/cwd3", 0)
+	state3 := NewStateForProvider("opencode", "list-test-3", "/path3", "/cwd3", 0)
 	state3.Save()
 
 	// List all states
@@ -397,12 +326,12 @@ func TestGetInboxPathForProvider(t *testing.T) {
 	os.Setenv("HOME", tmpDir)
 	defer os.Setenv("HOME", origHome)
 
-	path, err := GetInboxPathForProvider("", "test-session-id")
+	path, err := GetInboxPathForProvider("claude-code", "test-session-id")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	expected := filepath.Join(tmpDir, ".confab", "sync", "test-session-id.inbox.jsonl")
+	expected := filepath.Join(tmpDir, ".confab", "sync", "claude-code", "test-session-id.inbox.jsonl")
 	if path != expected {
 		t.Errorf("expected path %q, got %q", expected, path)
 	}
@@ -417,10 +346,95 @@ func TestNewStateForProvider_InboxPath(t *testing.T) {
 	os.Setenv("HOME", tmpDir)
 	defer os.Setenv("HOME", origHome)
 
-	state := NewStateForProvider("", "inbox-test-id", "/path", "/cwd", 0)
+	state := NewStateForProvider("claude-code", "inbox-test-id", "/path", "/cwd", 0)
 
-	expected := filepath.Join(tmpDir, ".confab", "sync", "inbox-test-id.inbox.jsonl")
+	expected := filepath.Join(tmpDir, ".confab", "sync", "claude-code", "inbox-test-id.inbox.jsonl")
 	if state.InboxPath != expected {
 		t.Errorf("expected InboxPath %q, got %q", expected, state.InboxPath)
+	}
+}
+
+// TestStatePathsRejectEmptyProvider asserts the empty provider no longer maps
+// to the legacy flat ~/.confab/sync/<id>.json path: every path builder, Save
+// and Load fail with provider.ErrNoProvider (kata szqt D2).
+func TestStatePathsRejectEmptyProvider(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
+
+	if _, err := GetStatePathForProvider("", "x"); !errors.Is(err, provider.ErrNoProvider) {
+		t.Errorf("GetStatePathForProvider(\"\") error = %v, want ErrNoProvider", err)
+	}
+	if _, err := GetInboxPathForProvider("", "x"); !errors.Is(err, provider.ErrNoProvider) {
+		t.Errorf("GetInboxPathForProvider(\"\") error = %v, want ErrNoProvider", err)
+	}
+	if _, err := LoadStateForProvider("", "x"); !errors.Is(err, provider.ErrNoProvider) {
+		t.Errorf("LoadStateForProvider(\"\") error = %v, want ErrNoProvider", err)
+	}
+
+	state := NewStateForProvider("", "x", "/path", "/cwd", 0)
+	if err := state.Save(); !errors.Is(err, provider.ErrNoProvider) {
+		t.Errorf("Save with empty provider: error = %v, want ErrNoProvider", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmpDir, ".confab", "sync", "x.json")); !os.IsNotExist(err) {
+		t.Errorf("Save with empty provider wrote a flat state file (stat err = %v)", err)
+	}
+}
+
+// writeLegacyFlatState writes a pre-v0.16 flat state file
+// (~/.confab/sync/<id>.json, no provider field) owned by a live PID.
+func writeLegacyFlatState(t *testing.T, home, externalID string) string {
+	t.Helper()
+	syncDir := filepath.Join(home, ".confab", "sync")
+	if err := os.MkdirAll(syncDir, 0700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	path := filepath.Join(syncDir, externalID+".json")
+	body := fmt.Sprintf(`{"external_id":%q,"transcript_path":"/t.jsonl","cwd":"/cwd","pid":%d,"inbox_path":"","started_at":"2026-01-01T00:00:00Z"}`,
+		externalID, os.Getpid())
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatalf("write flat state: %v", err)
+	}
+	return path
+}
+
+// TestLoadStateForProviderIgnoresLegacyFlatFile asserts claude-code no longer
+// falls back to the legacy flat path, even when that file's PID is alive
+// (kata szqt D1).
+func TestLoadStateForProviderIgnoresLegacyFlatFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
+	writeLegacyFlatState(t, tmpDir, "flat-id")
+
+	loaded, err := LoadStateForProvider("claude-code", "flat-id")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if loaded != nil {
+		t.Fatalf("LoadStateForProvider found the legacy flat state %+v, want nil", loaded)
+	}
+}
+
+// TestListAllStatesIgnoresLegacyFlatFiles asserts a flat file directly under
+// ~/.confab/sync is not listed (kata szqt D1): only provider subdirs count.
+func TestListAllStatesIgnoresLegacyFlatFiles(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
+	writeLegacyFlatState(t, tmpDir, "flat-id")
+
+	namespaced := NewStateForProvider("claude-code", "namespaced-id", "/t.jsonl", "/cwd", 0)
+	if err := namespaced.Save(); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	states, err := ListAllStates()
+	if err != nil {
+		t.Fatalf("ListAllStates: %v", err)
+	}
+	if len(states) != 1 || states[0].ExternalID != "namespaced-id" {
+		ids := make([]string, len(states))
+		for i, s := range states {
+			ids[i] = s.ExternalID
+		}
+		t.Fatalf("ListAllStates = %v, want only [namespaced-id]", ids)
 	}
 }

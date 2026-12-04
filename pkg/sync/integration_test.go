@@ -56,11 +56,12 @@ func TestEngine_IncrementalSync(t *testing.T) {
 	}
 
 	// Verify only new lines were uploaded
-	if len(mock.chunkRequests) == 0 {
+	chunkReqs := mock.chunkRequests()
+	if len(chunkReqs) == 0 {
 		t.Fatal("Expected chunk request, got none")
 	}
 
-	chunkReq := mock.chunkRequests[0]
+	chunkReq := chunkReqs[0]
 	if chunkReq.FirstLine != 3 {
 		t.Errorf("Expected first_line 3 (after synced line 2), got %d", chunkReq.FirstLine)
 	}
@@ -114,17 +115,18 @@ func TestEngine_MultipleSyncCycles(t *testing.T) {
 	}
 
 	// Verify we have 2 chunk uploads total
-	if len(mock.chunkRequests) != 2 {
-		t.Fatalf("expected 2 chunk requests, got %d", len(mock.chunkRequests))
+	chunkReqs := mock.chunkRequests()
+	if len(chunkReqs) != 2 {
+		t.Fatalf("expected 2 chunk requests, got %d", len(chunkReqs))
 	}
 
 	// First chunk should be line 1
-	if mock.chunkRequests[0].FirstLine != 1 {
-		t.Errorf("First chunk should start at line 1, got %d", mock.chunkRequests[0].FirstLine)
+	if chunkReqs[0].FirstLine != 1 {
+		t.Errorf("First chunk should start at line 1, got %d", chunkReqs[0].FirstLine)
 	}
 
 	// Second chunk should be lines 2-3
-	secondChunk := mock.chunkRequests[1]
+	secondChunk := chunkReqs[1]
 	if secondChunk.FirstLine != 2 {
 		t.Errorf("Second chunk should start at line 2, got %d", secondChunk.FirstLine)
 	}
@@ -183,7 +185,7 @@ func TestEngine_MultipleAgentFiles(t *testing.T) {
 	// Count uploads by type
 	transcriptUploads := 0
 	agentFiles := make(map[string]bool)
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		if req.FileType == "transcript" {
 			transcriptUploads++
 		} else if req.FileType == "agent" {
@@ -374,12 +376,13 @@ func TestEngine_BackendHasMoreLines(t *testing.T) {
 		t.Errorf("expected 1 chunk, got %d", chunks)
 	}
 
-	if len(mock.chunkRequests) == 0 {
+	chunkReqs := mock.chunkRequests()
+	if len(chunkReqs) == 0 {
 		t.Fatal("Expected chunk request")
 	}
 
 	// Should start from line 6 (after backend's line 5)
-	chunkReq := mock.chunkRequests[0]
+	chunkReq := chunkReqs[0]
 	if chunkReq.FirstLine != 6 {
 		t.Errorf("Expected first_line 6, got %d", chunkReq.FirstLine)
 	}
@@ -415,7 +418,7 @@ func TestEngine_EmptyTranscript(t *testing.T) {
 	}
 
 	// Init should happen
-	if len(mock.initRequests) == 0 {
+	if len(mock.initRequests()) == 0 {
 		t.Error("Expected init request even for empty transcript")
 	}
 
@@ -504,8 +507,9 @@ func TestEngine_LargeFile(t *testing.T) {
 	}
 }
 
-// TestEngine_RetryAfterReset tests that engine can be reset and re-initialized
-func TestEngine_RetryAfterReset(t *testing.T) {
+// TestEngine_InitRetriesAfterFailure tests that a failed Init leaves the engine
+// uninitialized and a later Init on the same engine succeeds.
+func TestEngine_InitRetriesAfterFailure(t *testing.T) {
 	var initCount int32
 	mock := newMockBackend(t)
 
@@ -542,9 +546,9 @@ func TestEngine_RetryAfterReset(t *testing.T) {
 	if err := engine.Init(); err == nil {
 		t.Error("Expected first init to fail")
 	}
-
-	// Reset and try again
-	engine.Reset()
+	if engine.IsInitialized() {
+		t.Error("Expected engine to be uninitialized after a failed init")
+	}
 
 	// Second init should succeed
 	if err := engine.Init(); err != nil {

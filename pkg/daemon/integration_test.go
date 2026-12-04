@@ -22,38 +22,28 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/utils"
 )
 
-// mockBackend tracks requests and provides configurable responses
+// mockBackend is the shared backendtest.SyncBackend with pkg/sync's request
+// types decoded on read. Its capability probe answers 404 unless Caps is
+// set, which keeps workflow discovery off.
 type mockBackend struct {
-	t              *testing.T
-	mu             stdsync.Mutex // protects initRequests and chunkRequests
-	initRequests   []sync.InitRequest
-	chunkRequests  []sync.ChunkRequest
-	initResponse   *sync.InitResponse
-	initError      bool
-	chunkError     bool
-	chunkStatus    int // if non-zero, /sync/chunk returns this status code with empty body
-	requestCount   int32
-	failUntilCount int32 // fail requests until this count is reached
-
-	// Capability probe (CF-533). caps==nil → respond 404 (old backend).
-	// Daemon tests don't exercise workflow sessions, so the default 404
-	// keeps workflow discovery off; the route exists to avoid the
-	// default-case t.Errorf if a probe ever fires.
-	caps *sync.Capabilities
+	*backendtest.SyncBackend
+	t            *testing.T
+	initResponse *sync.InitResponse // what every init answers; mutate to change backend state
 }
 
-// getInitRequests returns a snapshot of the init requests received so far.
+func newMockBackend(t *testing.T) *mockBackend {
+	resp := &sync.InitResponse{SessionID: "test-session-id", Files: make(map[string]sync.FileState)}
+	return &mockBackend{SyncBackend: backendtest.NewSyncBackend(t, resp), t: t, initResponse: resp}
+}
+
+// getInitRequests returns the init requests received so far.
 func (m *mockBackend) getInitRequests() []sync.InitRequest {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]sync.InitRequest(nil), m.initRequests...)
+	return backendtest.Decode[sync.InitRequest](m.t, m.InitBodies())
 }
 
-// getChunkRequests returns a snapshot of the chunk requests received so far.
+// getChunkRequests returns the chunk requests received so far.
 func (m *mockBackend) getChunkRequests() []sync.ChunkRequest {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]sync.ChunkRequest(nil), m.chunkRequests...)
+	return backendtest.Decode[sync.ChunkRequest](m.t, m.ChunkBodies())
 }
 
 // chunksOfType counts the chunk requests received so far with this file_type.
@@ -87,103 +77,6 @@ func (m *mockBackend) rolloutsUploaded(entries ...codexShimEntry) bool {
 		}
 	}
 	return true
-}
-
-func newMockBackend(t *testing.T) *mockBackend {
-	return &mockBackend{
-		t: t,
-		initResponse: &sync.InitResponse{
-			SessionID: "test-session-id",
-			Files:     make(map[string]sync.FileState),
-		},
-	}
-}
-
-func (m *mockBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	count := atomic.AddInt32(&m.requestCount, 1)
-
-	// Simulate failures until failUntilCount
-	if m.failUntilCount > 0 && count <= m.failUntilCount {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte("Service Unavailable"))
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-
-	// Read and decompress request body
-	body, err := backendtest.ReadRequestBody(r)
-	if err != nil {
-		m.t.Errorf("Failed to read request body: %v", err)
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-
-	switch r.URL.Path {
-	case "/api/v1/capabilities":
-		if m.caps == nil {
-			w.WriteHeader(http.StatusNotFound) // old backend: no endpoint
-			return
-		}
-		json.NewEncoder(w).Encode(m.caps)
-
-	case "/api/v1/sync/init":
-		if m.initError {
-			w.WriteHeader(http.StatusInternalServerError)
-			json.NewEncoder(w).Encode(map[string]string{"error": "init failed"})
-			return
-		}
-
-		var req sync.InitRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			m.t.Errorf("Failed to decode init request: %v", err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		m.mu.Lock()
-		m.initRequests = append(m.initRequests, req)
-		m.mu.Unlock()
-		json.NewEncoder(w).Encode(m.initResponse)
-
-	case "/api/v1/sync/chunk":
-		if m.chunkStatus != 0 {
-			// Per-endpoint status override (used by S9 to force 404s
-			// on every chunk upload). Still record the attempt so the
-			// test can count retries.
-			var req sync.ChunkRequest
-			_ = json.Unmarshal(body, &req)
-			m.mu.Lock()
-			m.chunkRequests = append(m.chunkRequests, req)
-			m.mu.Unlock()
-			w.WriteHeader(m.chunkStatus)
-			return
-		}
-		if m.chunkError {
-			w.WriteHeader(http.StatusInternalServerError)
-			json.NewEncoder(w).Encode(map[string]string{"error": "chunk failed"})
-			return
-		}
-
-		var req sync.ChunkRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			m.t.Errorf("Failed to decode chunk request: %v", err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		m.mu.Lock()
-		m.chunkRequests = append(m.chunkRequests, req)
-		m.mu.Unlock()
-
-		// Return last synced line as first + len(lines) - 1
-		lastLine := req.FirstLine + len(req.Lines) - 1
-		json.NewEncoder(w).Encode(sync.ChunkResponse{
-			LastSyncedLine: lastLine,
-		})
-
-	default:
-		m.t.Errorf("Unexpected request to %s", r.URL.Path)
-		w.WriteHeader(http.StatusNotFound)
-	}
 }
 
 // setupTestEnv creates a temporary environment for daemon testing
@@ -321,7 +214,7 @@ func TestDaemonSyncCycle(t *testing.T) {
 // TestDaemonRetryOnBackendError tests that daemon retries when backend is unavailable
 func TestDaemonRetryOnBackendError(t *testing.T) {
 	mock := newMockBackend(t)
-	mock.failUntilCount = 2 // Fail first 2 requests
+	mock.FailUntil.Store(2) // Fail first 2 requests
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
@@ -354,7 +247,7 @@ func TestDaemonRetryOnBackendError(t *testing.T) {
 	<-errCh
 
 	// Should have had multiple attempts to init endpoint
-	totalRequests := atomic.LoadInt32(&mock.requestCount)
+	totalRequests := mock.RequestCount()
 	if totalRequests < 3 {
 		t.Errorf("Expected at least 3 requests (2 failures + 1 success), got %d", totalRequests)
 	}
@@ -1666,7 +1559,8 @@ func TestDaemonSIGTERMFinalSync(t *testing.T) {
 		SyncIntervalJitter: 0,                // Disable jitter for predictable timing
 	})
 
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -1683,19 +1577,16 @@ func TestDaemonSIGTERMFinalSync(t *testing.T) {
 	f.WriteString(`{"type":"assistant","line":3}` + "\n")
 	f.Close()
 
-	// Send SIGTERM to trigger shutdown with final sync
-	proc, err := os.FindProcess(os.Getpid())
-	if err != nil {
-		t.Fatalf("Failed to find process: %v", err)
+	// Cancel the context, which takes the same shutdown path as SIGTERM
+	// (a real SIGTERM would hit every test in the process).
+	cancel()
+
+	waitExit(t, errCh, "Daemon did not exit after context cancel")
+
+	// Shutdown removes the state file after the final sync.
+	if state, err := LoadStateForProvider(provider.NameClaudeCode, "sigterm-test"); err != nil || state != nil {
+		t.Errorf("state file after shutdown: state=%+v err=%v, want it deleted", state, err)
 	}
-
-	// Use Stop() which triggers the same shutdown path as SIGTERM
-	// (We can't send real SIGTERM to the test process without affecting all tests)
-	d.Stop()
-
-	waitExit(t, errCh, "Daemon did not exit after Stop()")
-
-	_ = proc // Silence unused warning
 
 	// Key assertion: final sync should have uploaded the new lines
 	chunkReqs := mock.getChunkRequests()
@@ -2404,7 +2295,7 @@ func TestDaemonIntegration_CodexNewChildAppears_DuringRun_PickedUpWithinOneCycle
 
 func TestDaemonIntegration_CodexBackendDown_DaemonRetries_AllChildrenSyncedOnRecovery(t *testing.T) {
 	mock := newMockBackend(t)
-	mock.failUntilCount = 2 // first 2 requests get 503; daemon retries.
+	mock.FailUntil.Store(2) // first 2 requests get 503; daemon retries.
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
@@ -2431,7 +2322,7 @@ func TestDaemonIntegration_CodexBackendDown_DaemonRetries_AllChildrenSyncedOnRec
 	cancel()
 	<-errCh
 
-	totalRequests := atomic.LoadInt32(&mock.requestCount)
+	totalRequests := mock.RequestCount()
 	if totalRequests < 3 {
 		t.Errorf("expected ≥3 requests (failures + recovery), got %d", totalRequests)
 	}
@@ -2507,7 +2398,7 @@ func TestDaemonIntegration_Codex_ShutdownPath_FinalSyncIncludesChildren(t *testi
 // CF-451 bug-policy.
 func TestDaemon_ExitsAfter3Consecutive404s(t *testing.T) {
 	mock := newMockBackend(t)
-	mock.chunkStatus = http.StatusNotFound
+	mock.ChunkStatus = http.StatusNotFound
 	server := httptest.NewServer(mock)
 	defer server.Close()
 

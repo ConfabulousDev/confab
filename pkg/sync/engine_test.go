@@ -24,150 +24,47 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/redactor"
 )
 
-// mockBackend tracks requests and provides configurable responses
+// mockBackend is the shared backendtest.SyncBackend with this package's
+// request types decoded on read.
 type mockBackend struct {
-	t               *testing.T
-	initRequests    []InitRequest
-	chunkRequests   []ChunkRequest
-	eventRequests   []EventRequest   // POST /api/v1/sync/event
-	summaryRequests []summaryRequest // PATCH /api/v1/sessions/{id}/summary
-	initResponse    *InitResponse
-	initError       bool
-	chunkError      bool
-	requestCount    int32
-	failUntilCount  int32 // fail requests until this count is reached
-
-	// Capability probe (CF-533). caps==nil → respond 404 (old backend);
-	// capsStatus!=0 → respond that status (e.g. 500) to simulate a transient
-	// failure. capsRequestCount counts probe hits for "probed once" asserts.
-	caps             *Capabilities
-	capsStatus       int
-	capsRequestCount int32
+	*backendtest.SyncBackend
+	t            *testing.T
+	initResponse *InitResponse // what every init answers; mutate to change backend state
 }
 
-// summaryRequest captures a PATCH to /api/v1/sessions/{externalID}/summary.
+func newMockBackend(t *testing.T) *mockBackend {
+	resp := &InitResponse{SessionID: "test-session-id", Files: make(map[string]FileState)}
+	return &mockBackend{SyncBackend: backendtest.NewSyncBackend(t, resp), t: t, initResponse: resp}
+}
+
+func (m *mockBackend) initRequests() []InitRequest {
+	return backendtest.Decode[InitRequest](m.t, m.InitBodies())
+}
+
+func (m *mockBackend) chunkRequests() []ChunkRequest {
+	return backendtest.Decode[ChunkRequest](m.t, m.ChunkBodies())
+}
+
+func (m *mockBackend) eventRequests() []EventRequest {
+	return backendtest.Decode[EventRequest](m.t, m.EventBodies())
+}
+
+// summaryRequest is a decoded PATCH to /api/v1/sessions/{externalID}/summary.
 type summaryRequest struct {
 	ExternalID string
 	Summary    string
 }
 
-func newMockBackend(t *testing.T) *mockBackend {
-	return &mockBackend{
-		t: t,
-		initResponse: &InitResponse{
-			SessionID: "test-session-id",
-			Files:     make(map[string]FileState),
-		},
+func (m *mockBackend) summaryRequests() []summaryRequest {
+	var out []summaryRequest
+	for _, r := range m.Summaries() {
+		var req UpdateSummaryRequest
+		if err := json.Unmarshal(r.Body, &req); err != nil {
+			m.t.Fatalf("decode summary request: %v", err)
+		}
+		out = append(out, summaryRequest{ExternalID: r.ExternalID, Summary: req.Summary})
 	}
-}
-
-func (m *mockBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	count := atomic.AddInt32(&m.requestCount, 1)
-
-	// Simulate failures until failUntilCount
-	if m.failUntilCount > 0 && count <= m.failUntilCount {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte("Service Unavailable"))
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-
-	// Read and decompress request body
-	body, err := backendtest.ReadRequestBody(r)
-	if err != nil {
-		m.t.Errorf("Failed to read request body: %v", err)
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-
-	switch r.URL.Path {
-	case "/api/v1/capabilities":
-		atomic.AddInt32(&m.capsRequestCount, 1)
-		if m.capsStatus != 0 {
-			w.WriteHeader(m.capsStatus)
-			return
-		}
-		if m.caps == nil {
-			w.WriteHeader(http.StatusNotFound) // old backend: no endpoint
-			return
-		}
-		json.NewEncoder(w).Encode(m.caps)
-
-	case "/api/v1/sync/init":
-		if m.initError {
-			w.WriteHeader(http.StatusInternalServerError)
-			json.NewEncoder(w).Encode(map[string]string{"error": "init failed"})
-			return
-		}
-
-		var req InitRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			m.t.Errorf("Failed to decode init request: %v", err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		m.initRequests = append(m.initRequests, req)
-		json.NewEncoder(w).Encode(m.initResponse)
-
-	case "/api/v1/sync/chunk":
-		if m.chunkError {
-			w.WriteHeader(http.StatusInternalServerError)
-			json.NewEncoder(w).Encode(map[string]string{"error": "chunk failed"})
-			return
-		}
-
-		var req ChunkRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			m.t.Errorf("Failed to decode chunk request: %v", err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		m.chunkRequests = append(m.chunkRequests, req)
-
-		// Return last synced line as first + len(lines) - 1
-		lastLine := req.FirstLine + len(req.Lines) - 1
-		json.NewEncoder(w).Encode(ChunkResponse{
-			LastSyncedLine: lastLine,
-		})
-
-	case "/api/v1/sync/event":
-		var req EventRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			m.t.Errorf("Failed to decode event request: %v", err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		m.eventRequests = append(m.eventRequests, req)
-		json.NewEncoder(w).Encode(EventResponse{Success: true})
-
-	default:
-		// PATCH /api/v1/sessions/{external_id}/summary — used by
-		// linkSummaryToPreviousSession. Record the request so dispatch
-		// tests can assert it fired.
-		if r.Method == http.MethodPatch &&
-			strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") &&
-			strings.HasSuffix(r.URL.Path, "/summary") {
-			externalID := strings.TrimSuffix(
-				strings.TrimPrefix(r.URL.Path, "/api/v1/sessions/"),
-				"/summary",
-			)
-			var req UpdateSummaryRequest
-			if err := json.Unmarshal(body, &req); err != nil {
-				m.t.Errorf("Failed to decode summary request: %v", err)
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			m.summaryRequests = append(m.summaryRequests, summaryRequest{
-				ExternalID: externalID,
-				Summary:    req.Summary,
-			})
-			json.NewEncoder(w).Encode(UpdateSummaryResponse{Status: "ok"})
-			return
-		}
-		m.t.Errorf("Unexpected request to %s %s", r.Method, r.URL.Path)
-		w.WriteHeader(http.StatusNotFound)
-	}
+	return out
 }
 
 // setupTestEnv creates a temporary environment for engine testing
@@ -220,11 +117,12 @@ func TestEngine_Init_NewSession(t *testing.T) {
 	}
 
 	// Verify init request
-	if len(mock.initRequests) != 1 {
-		t.Fatalf("expected 1 init request, got %d", len(mock.initRequests))
+	initReqs := mock.initRequests()
+	if len(initReqs) != 1 {
+		t.Fatalf("expected 1 init request, got %d", len(initReqs))
 	}
 
-	req := mock.initRequests[0]
+	req := initReqs[0]
 	if req.Provider != "claude-code" {
 		t.Errorf("expected provider 'claude-code', got %q", req.Provider)
 	}
@@ -280,10 +178,11 @@ func TestEngine_SendSessionEnd_DispatchesEvent(t *testing.T) {
 				t.Fatalf("SendSessionEnd: %v", err)
 			}
 
-			if len(mock.eventRequests) != 1 {
-				t.Fatalf("event request count = %d, want 1", len(mock.eventRequests))
+			events := mock.eventRequests()
+			if len(events) != 1 {
+				t.Fatalf("event request count = %d, want 1", len(events))
 			}
-			got := mock.eventRequests[0]
+			got := events[0]
 			if got.EventType != "session_end" {
 				t.Errorf("EventType = %q, want session_end", got.EventType)
 			}
@@ -316,8 +215,8 @@ func TestEngine_SendSessionEnd_NilEventIsNoOp(t *testing.T) {
 	if err := engine.SendSessionEnd(nil, time.Now()); err != nil {
 		t.Errorf("SendSessionEnd(nil) returned %v, want nil (no-op)", err)
 	}
-	if len(mock.eventRequests) != 0 {
-		t.Errorf("nil event made %d event requests, want 0", len(mock.eventRequests))
+	if n := len(mock.eventRequests()); n != 0 {
+		t.Errorf("nil event made %d event requests, want 0", n)
 	}
 }
 
@@ -335,8 +234,8 @@ func TestEngine_SendSessionEnd_NotInitialized(t *testing.T) {
 	if err := engine.SendSessionEnd(&provider.SessionEndEvent{}, time.Now()); err != nil {
 		t.Errorf("SendSessionEnd on uninitialized engine returned %v, want nil (no-op)", err)
 	}
-	if len(mock.eventRequests) != 0 {
-		t.Errorf("uninitialized engine made %d event requests, want 0", len(mock.eventRequests))
+	if n := len(mock.eventRequests()); n != 0 {
+		t.Errorf("uninitialized engine made %d event requests, want 0", n)
 	}
 }
 
@@ -364,10 +263,11 @@ func TestEngine_Init_RecordsProviderField(t *testing.T) {
 		t.Fatalf("Init failed: %v", err)
 	}
 
-	if len(mock.initRequests) != 1 {
-		t.Fatalf("expected 1 init request, got %d", len(mock.initRequests))
+	initReqs := mock.initRequests()
+	if len(initReqs) != 1 {
+		t.Fatalf("expected 1 init request, got %d", len(initReqs))
 	}
-	if got := mock.initRequests[0].Provider; got != "codex" {
+	if got := initReqs[0].Provider; got != "codex" {
 		t.Fatalf("provider = %q, want codex", got)
 	}
 }
@@ -411,11 +311,12 @@ func TestEngine_Init_ResumeSession(t *testing.T) {
 	}
 
 	// Verify chunk starts at line 6
-	if len(mock.chunkRequests) != 1 {
-		t.Fatalf("expected 1 chunk request, got %d", len(mock.chunkRequests))
+	chunkReqs := mock.chunkRequests()
+	if len(chunkReqs) != 1 {
+		t.Fatalf("expected 1 chunk request, got %d", len(chunkReqs))
 	}
 
-	chunkReq := mock.chunkRequests[0]
+	chunkReq := chunkReqs[0]
 	if chunkReq.FirstLine != 6 {
 		t.Errorf("expected FirstLine 6, got %d", chunkReq.FirstLine)
 	}
@@ -457,11 +358,12 @@ func TestEngine_SyncAll_FirstSync(t *testing.T) {
 	}
 
 	// Verify chunk content
-	if len(mock.chunkRequests) != 1 {
-		t.Fatalf("expected 1 chunk request, got %d", len(mock.chunkRequests))
+	chunkReqs := mock.chunkRequests()
+	if len(chunkReqs) != 1 {
+		t.Fatalf("expected 1 chunk request, got %d", len(chunkReqs))
 	}
 
-	chunkReq := mock.chunkRequests[0]
+	chunkReq := chunkReqs[0]
 	if chunkReq.SessionID != "test-session-id" {
 		t.Errorf("expected session_id 'test-session-id', got %q", chunkReq.SessionID)
 	}
@@ -568,14 +470,15 @@ func TestEngine_SyncAll_WithAgentDiscovery(t *testing.T) {
 	}
 
 	// Verify both transcript and agent were uploaded
-	if len(mock.chunkRequests) != 2 {
-		t.Fatalf("expected 2 chunk requests, got %d", len(mock.chunkRequests))
+	chunkReqs := mock.chunkRequests()
+	if len(chunkReqs) != 2 {
+		t.Fatalf("expected 2 chunk requests, got %d", len(chunkReqs))
 	}
 
 	// Find transcript and agent chunks
 	var transcriptChunk, agentChunk *ChunkRequest
-	for i := range mock.chunkRequests {
-		req := &mock.chunkRequests[i]
+	for i := range chunkReqs {
+		req := &chunkReqs[i]
 		if req.FileType == "transcript" {
 			transcriptChunk = req
 		} else if req.FileType == "agent" {
@@ -630,7 +533,7 @@ func TestEngine_SyncAll_WithMetadata(t *testing.T) {
 	}
 
 	// Verify metadata in chunk
-	chunkReq := mock.chunkRequests[0]
+	chunkReq := mock.chunkRequests()[0]
 	if chunkReq.Metadata == nil {
 		t.Fatal("expected metadata in chunk request")
 	}
@@ -679,7 +582,7 @@ func TestEngine_SyncAll_WithCodexFirstUserMessage(t *testing.T) {
 		t.Fatalf("SyncAll failed: %v", err)
 	}
 
-	chunkReq := mock.chunkRequests[0]
+	chunkReq := mock.chunkRequests()[0]
 	if chunkReq.Metadata == nil {
 		t.Fatal("expected metadata in chunk request")
 	}
@@ -732,7 +635,7 @@ func TestEngine_SyncAll_MetadataRedaction(t *testing.T) {
 		t.Fatalf("SyncAll failed: %v", err)
 	}
 
-	chunkReq := mock.chunkRequests[0]
+	chunkReq := mock.chunkRequests()[0]
 	if chunkReq.Metadata == nil {
 		t.Fatal("expected metadata in chunk request")
 	}
@@ -792,7 +695,9 @@ func TestEngine_GetSyncStats(t *testing.T) {
 	}
 }
 
-func TestEngine_Reset(t *testing.T) {
+// TestEngine_IsInitializedOnlyAfterInit asserts IsInitialized is false before
+// Init and true once Init got a session id from the backend.
+func TestEngine_IsInitializedOnlyAfterInit(t *testing.T) {
 	mock := newMockBackend(t)
 	server := httptest.NewServer(mock)
 	defer server.Close()
@@ -801,33 +706,116 @@ func TestEngine_Reset(t *testing.T) {
 	os.WriteFile(transcriptPath, []byte(`{"type":"system"}`+"\n"), 0644)
 
 	engine := newEngineWithBackend(t, mustNewClient(t, server.URL, tmpDir), nil, EngineConfig{
-		ExternalID:     "reset-test",
+		ExternalID:     "init-state-test",
 		TranscriptPath: transcriptPath,
 		CWD:            tmpDir,
 	})
 
+	if engine.IsInitialized() {
+		t.Error("engine reports initialized before Init")
+	}
 	if err := engine.Init(); err != nil {
 		t.Fatalf("Init failed: %v", err)
 	}
-
 	if !engine.IsInitialized() {
-		t.Error("expected engine to be initialized")
+		t.Error("engine reports not initialized after a successful Init")
 	}
+}
 
-	engine.Reset()
+// TestEngineInitRejectsEmptySessionID asserts a backend that answers Init with
+// 200 but no session_id is an Init error, so the daemon retries instead of
+// treating the engine as initialized with nowhere to upload (kata szqt D4).
+func TestEngineInitRejectsEmptySessionID(t *testing.T) {
+	mock := newMockBackend(t)
+	mock.initResponse.SessionID = ""
+	server := httptest.NewServer(mock)
+	defer server.Close()
 
+	tmpDir, transcriptPath := setupTestEnv(t, server.URL)
+	os.WriteFile(transcriptPath, []byte(`{"type":"system"}`+"\n"), 0644)
+
+	engine := newEngineWithBackend(t, mustNewClient(t, server.URL, tmpDir), nil, EngineConfig{
+		ExternalID:     "empty-session-test",
+		TranscriptPath: transcriptPath,
+		CWD:            tmpDir,
+	})
+
+	err := engine.Init()
+	if err == nil || !strings.Contains(err.Error(), "session_id") {
+		t.Fatalf("Init with an empty backend session_id: error = %v, want an error naming session_id", err)
+	}
 	if engine.IsInitialized() {
-		t.Error("expected engine to not be initialized after Reset")
+		t.Error("engine reports initialized after Init got an empty session_id")
 	}
-	if engine.SessionID() != "" {
-		t.Error("expected empty session ID after Reset")
+	if _, err := engine.SyncAll(); err == nil {
+		t.Error("SyncAll succeeded on an engine whose Init got an empty session_id")
+	}
+}
+
+// TestNewAndNewWithBackendRejectInvalidProvider asserts both constructors
+// validate the provider name the same way.
+func TestNewAndNewWithBackendRejectInvalidProvider(t *testing.T) {
+	cfg := EngineConfig{Provider: "no-such-provider", ExternalID: "x", TranscriptPath: "/t.jsonl"}
+	uploadCfg := &config.UploadConfig{BackendURL: "http://127.0.0.1:1", APIKey: "test-api-key-12345678"}
+
+	if _, err := New(uploadCfg, cfg); err == nil || !strings.Contains(err.Error(), "invalid provider") {
+		t.Errorf("New: error = %v, want an invalid provider error", err)
+	}
+	client, err := NewClient(uploadCfg)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	if _, err := NewWithBackend(client, nil, cfg); err == nil || !strings.Contains(err.Error(), "invalid provider") {
+		t.Errorf("NewWithBackend: error = %v, want an invalid provider error", err)
+	}
+}
+
+// TestNewBuildsTheSameEngineAsNewWithBackend asserts New wires an HTTP client
+// backend and the configured redactor, then fills every other field exactly
+// as NewWithBackend does.
+func TestNewBuildsTheSameEngineAsNewWithBackend(t *testing.T) {
+	cfg := EngineConfig{
+		Provider:       provider.NameCursor,
+		ExternalID:     "ext-1",
+		TranscriptPath: "/tmp/t.jsonl",
+		CWD:            "/work",
+		Model:          "gpt-x",
+	}
+	for _, redact := range []bool{false, true} {
+		uploadCfg := &config.UploadConfig{
+			BackendURL: "http://127.0.0.1:1",
+			APIKey:     "test-api-key-12345678",
+			Redaction:  &config.RedactionConfig{Enabled: redact},
+		}
+		got, err := New(uploadCfg, cfg)
+		if err != nil {
+			t.Fatalf("New(redact=%v): %v", redact, err)
+		}
+		if _, ok := got.backend.(*Client); !ok {
+			t.Errorf("New(redact=%v): backend is %T, want *Client", redact, got.backend)
+		}
+		if (got.redactor != nil) != redact {
+			t.Errorf("New(redact=%v): redactor set = %v", redact, got.redactor != nil)
+		}
+
+		want, err := NewWithBackend(got.backend, got.redactor, cfg)
+		if err != nil {
+			t.Fatalf("NewWithBackend: %v", err)
+		}
+		if got.provider.Name() != want.provider.Name() || got.externalID != want.externalID ||
+			got.transcriptPath != want.transcriptPath || got.cwd != want.cwd || got.model != want.model {
+			t.Errorf("New(redact=%v) = {%s %s %s %s %s}, NewWithBackend = {%s %s %s %s %s}", redact,
+				got.provider.Name(), got.externalID, got.transcriptPath, got.cwd, got.model,
+				want.provider.Name(), want.externalID, want.transcriptPath, want.cwd, want.model)
+		}
+		if got.tracker == nil || got.IsInitialized() {
+			t.Errorf("New(redact=%v): tracker=%v initialized=%v, want a tracker and not initialized", redact, got.tracker, got.IsInitialized())
+		}
 	}
 }
 
 func TestEngine_SyncAll_NotInitialized(t *testing.T) {
-	engine := &Engine{
-		initialized: false,
-	}
+	engine := &Engine{}
 
 	_, err := engine.SyncAll()
 	if err == nil {
@@ -899,7 +887,7 @@ func TestEngine_SyncAll_TransitiveAgentDiscovery(t *testing.T) {
 
 	// Verify all files were uploaded
 	fileTypes := make(map[string]bool)
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		fileTypes[req.FileName] = true
 	}
 
@@ -910,8 +898,8 @@ func TestEngine_SyncAll_TransitiveAgentDiscovery(t *testing.T) {
 		}
 	}
 
-	if len(mock.chunkRequests) != 4 {
-		t.Errorf("expected 4 chunk requests, got %d", len(mock.chunkRequests))
+	if len(mock.chunkRequests()) != 4 {
+		t.Errorf("expected 4 chunk requests, got %d", len(mock.chunkRequests()))
 	}
 }
 
@@ -972,7 +960,7 @@ func TestEngine_SyncAll_AgentCycleDetection(t *testing.T) {
 
 	// Verify each file uploaded exactly once
 	fileCounts := make(map[string]int)
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		fileCounts[req.FileName]++
 	}
 
@@ -1104,7 +1092,7 @@ func TestEngine_SyncAll_AgentFileAppearsLater(t *testing.T) {
 
 	// Verify agent was uploaded
 	var agentUploaded bool
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		if req.FileName == "agent-deadbeef.jsonl" {
 			agentUploaded = true
 			break
@@ -1492,7 +1480,7 @@ func TestEngine_SyncAll_DirScanAfterRestart(t *testing.T) {
 
 	// Verify the new agent line was uploaded
 	var foundNewLine bool
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		if req.FileName == "agent-a3eaf63159a07953f.jsonl" && req.FirstLine == 2 {
 			foundNewLine = true
 			break
@@ -1554,7 +1542,7 @@ func TestEngine_SyncAll_DirScanDiscoversUnknownAgent(t *testing.T) {
 
 	// Verify agent was uploaded
 	var agentUploaded bool
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		if req.FileName == "agent-a3eaf63159a07953f.jsonl" {
 			agentUploaded = true
 			break
@@ -1618,7 +1606,7 @@ func TestEngine_SyncAll_MixedAgentIDFormats(t *testing.T) {
 
 	// Verify all agent files were uploaded
 	uploadedFiles := make(map[string]bool)
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		uploadedFiles[req.FileName] = true
 	}
 	for name := range agents {
@@ -1709,10 +1697,11 @@ func TestEngine_SyncAll_CodexRoot_FirstChunk_EmitsCodexRolloutMeta(t *testing.T)
 	if _, err := engine.SyncAll(); err != nil {
 		t.Fatalf("SyncAll: %v", err)
 	}
-	if len(mock.chunkRequests) != 1 {
-		t.Fatalf("chunk requests = %d, want 1", len(mock.chunkRequests))
+	chunkReqs := mock.chunkRequests()
+	if len(chunkReqs) != 1 {
+		t.Fatalf("chunk requests = %d, want 1", len(chunkReqs))
 	}
-	req := mock.chunkRequests[0]
+	req := chunkReqs[0]
 	if req.FileType != "transcript" {
 		t.Errorf("FileType = %q, want transcript", req.FileType)
 	}
@@ -1755,16 +1744,17 @@ func TestEngine_SyncAll_CodexRoot_SubsequentChunks_DoNotRepeatCodexRolloutMeta(t
 		t.Fatalf("SyncAll #2: %v", err)
 	}
 
-	if len(mock.chunkRequests) < 2 {
-		t.Fatalf("expected at least 2 chunk requests, got %d", len(mock.chunkRequests))
+	chunkReqs := mock.chunkRequests()
+	if len(chunkReqs) < 2 {
+		t.Fatalf("expected at least 2 chunk requests, got %d", len(chunkReqs))
 	}
 	// First chunk should carry meta; subsequent chunks (FirstLine > 1) should not.
-	first := mock.chunkRequests[0]
+	first := chunkReqs[0]
 	if first.Metadata == nil || first.Metadata.CodexRollout == nil {
 		t.Fatalf("first chunk missing codex_rollout meta")
 	}
-	for i := 1; i < len(mock.chunkRequests); i++ {
-		req := mock.chunkRequests[i]
+	for i := 1; i < len(chunkReqs); i++ {
+		req := chunkReqs[i]
 		if req.Metadata != nil && req.Metadata.CodexRollout != nil {
 			t.Errorf("chunk %d (FirstLine=%d) unexpectedly carries codex_rollout meta", i, req.FirstLine)
 		}
@@ -1787,9 +1777,9 @@ func TestEngine_SyncAll_CodexChild_FirstChunk_EmitsCodexRolloutMeta_WithParentSe
 		t.Fatalf("SyncAll: %v", err)
 	}
 
-	childChunk, ok := findChunkForFile(mock.chunkRequests, filepath.Base(child.Path()))
+	childChunk, ok := findChunkForFile(mock.chunkRequests(), filepath.Base(child.Path()))
 	if !ok {
-		t.Fatalf("no chunk request for child %q; got %d requests", filepath.Base(child.Path()), len(mock.chunkRequests))
+		t.Fatalf("no chunk request for child %q; got %d requests", filepath.Base(child.Path()), len(mock.chunkRequests()))
 	}
 	if childChunk.FileType != "agent" {
 		t.Errorf("FileType = %q, want agent (descendants upload as agent)", childChunk.FileType)
@@ -1829,7 +1819,7 @@ func TestEngine_SyncAll_CodexGrandchild_FirstChunk_EmitsCodexRolloutMeta_WithImm
 		t.Fatalf("SyncAll: %v", err)
 	}
 
-	grandChunk, ok := findChunkForFile(mock.chunkRequests, filepath.Base(grand.Path()))
+	grandChunk, ok := findChunkForFile(mock.chunkRequests(), filepath.Base(grand.Path()))
 	if !ok {
 		t.Fatalf("no chunk request for grandchild")
 	}
@@ -1856,7 +1846,7 @@ func TestEngine_SyncAll_Codex_AllChildrenUploadAsAgentFileType_AndAllTargetRootS
 	}
 
 	rootName := filepath.Base(root.Path())
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		if req.SessionID != "test-session-id" {
 			t.Errorf("chunk for %s SessionID = %q, want test-session-id (root's session)", req.FileName, req.SessionID)
 		}
@@ -1879,7 +1869,7 @@ func TestEngine_SyncAll_Codex_NewDescendantAppearsBetweenCycles_PickedUpNextCycl
 	if _, err := engine.SyncAll(); err != nil {
 		t.Fatalf("SyncAll #1: %v", err)
 	}
-	chunksAfterFirst := len(mock.chunkRequests)
+	chunksAfterFirst := len(mock.chunkRequests())
 
 	// Subagent appears between cycles (simulating Codex spawning one mid-session).
 	late := fixture.AddSubagent(root.ThreadUUID(), "late",
@@ -1889,11 +1879,11 @@ func TestEngine_SyncAll_Codex_NewDescendantAppearsBetweenCycles_PickedUpNextCycl
 	if _, err := engine.SyncAll(); err != nil {
 		t.Fatalf("SyncAll #2: %v", err)
 	}
-	if len(mock.chunkRequests) <= chunksAfterFirst {
+	if len(mock.chunkRequests()) <= chunksAfterFirst {
 		t.Fatalf("no new chunks after second cycle (had %d, total %d)",
-			chunksAfterFirst, len(mock.chunkRequests))
+			chunksAfterFirst, len(mock.chunkRequests()))
 	}
-	lateChunk, ok := findChunkForFile(mock.chunkRequests, filepath.Base(late.Path()))
+	lateChunk, ok := findChunkForFile(mock.chunkRequests(), filepath.Base(late.Path()))
 	if !ok {
 		t.Fatalf("late subagent never picked up")
 	}
@@ -1908,27 +1898,27 @@ func TestEngine_SyncAll_Codex_FailedChunkUpload_RetriesNextCycle_MetaSentAgainOn
 	_, engine, _ := codexEngineSetup(t, mock)
 
 	// After Init succeeded, fail the next request (first chunk upload).
-	atomic.StoreInt32(&mock.failUntilCount, atomic.LoadInt32(&mock.requestCount)+1)
+	mock.FailUntil.Store(mock.RequestCount() + 1)
 
 	// First sync: chunk upload fails.
 	if _, err := engine.SyncAll(); err == nil {
 		t.Fatalf("SyncAll: expected error on first chunk, got nil")
 	}
-	if len(mock.chunkRequests) != 0 {
-		t.Fatalf("after failed sync, expected 0 successful chunkRequests; got %d", len(mock.chunkRequests))
+	if len(mock.chunkRequests()) != 0 {
+		t.Fatalf("after failed sync, expected 0 successful chunkRequests; got %d", len(mock.chunkRequests()))
 	}
 	// Reset fail counter so the next cycle can succeed.
-	atomic.StoreInt32(&mock.failUntilCount, 0)
+	mock.FailUntil.Store(0)
 
 	if _, err := engine.SyncAll(); err != nil {
 		t.Fatalf("SyncAll retry: %v", err)
 	}
-	if len(mock.chunkRequests) == 0 {
+	if len(mock.chunkRequests()) == 0 {
 		t.Fatalf("no chunks uploaded on retry")
 	}
 	// FirstLine should still be 1 on retry, and codex_rollout meta should
 	// have ridden along again — backend upsert dedups.
-	retried := mock.chunkRequests[0]
+	retried := mock.chunkRequests()[0]
 	if retried.FirstLine != 1 {
 		t.Errorf("retried chunk FirstLine = %d, want 1 (stable across retries)", retried.FirstLine)
 	}
@@ -1955,7 +1945,7 @@ func TestEngine_SyncAll_Claude_DoesNotEmitCodexRolloutMeta(t *testing.T) {
 	if _, err := engine.SyncAll(); err != nil {
 		t.Fatalf("SyncAll: %v", err)
 	}
-	for i, req := range mock.chunkRequests {
+	for i, req := range mock.chunkRequests() {
 		if req.Metadata != nil && req.Metadata.CodexRollout != nil {
 			t.Errorf("Claude chunk %d unexpectedly carries codex_rollout meta", i)
 		}
@@ -1969,11 +1959,12 @@ func TestEngine_SyncAll_Codex_NoChildren_OnlyRootChunkUploaded(t *testing.T) {
 	if _, err := engine.SyncAll(); err != nil {
 		t.Fatalf("SyncAll: %v", err)
 	}
-	if len(mock.chunkRequests) != 1 {
-		t.Errorf("expected 1 chunk (root only, no descendants), got %d", len(mock.chunkRequests))
+	chunkReqs := mock.chunkRequests()
+	if len(chunkReqs) != 1 {
+		t.Errorf("expected 1 chunk (root only, no descendants), got %d", len(chunkReqs))
 	}
-	if mock.chunkRequests[0].FileName != filepath.Base(root.Path()) {
-		t.Errorf("chunk file = %q, want root rollout", mock.chunkRequests[0].FileName)
+	if chunkReqs[0].FileName != filepath.Base(root.Path()) {
+		t.Errorf("chunk file = %q, want root rollout", chunkReqs[0].FileName)
 	}
 }
 
@@ -2023,7 +2014,7 @@ func writeWorkflowSessionTree(t *testing.T, transcriptPath, runID string) string
 // re-sync is idempotent.
 func TestEngine_SyncAll_WorkflowFiles_BothCapsTrue_Uploaded(t *testing.T) {
 	mock := newMockBackend(t)
-	mock.caps = &Capabilities{WorkflowFiles: true, WorkflowJournal: true}
+	mock.Caps = &Capabilities{WorkflowFiles: true, WorkflowJournal: true}
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
@@ -2042,14 +2033,14 @@ func TestEngine_SyncAll_WorkflowFiles_BothCapsTrue_Uploaded(t *testing.T) {
 		t.Fatalf("SyncAll: %v", err)
 	}
 
-	agentChunk, ok := findChunkForFile(mock.chunkRequests, "subagents/workflows/wf_run1/agent-aaaaaaa11.jsonl")
+	agentChunk, ok := findChunkForFile(mock.chunkRequests(), "subagents/workflows/wf_run1/agent-aaaaaaa11.jsonl")
 	if !ok {
 		t.Fatal("workflow agent transcript not uploaded")
 	}
 	if agentChunk.FileType != "agent" {
 		t.Errorf("workflow agent file_type = %q, want \"agent\"", agentChunk.FileType)
 	}
-	journalChunk, ok := findChunkForFile(mock.chunkRequests, "subagents/workflows/wf_run1/journal.jsonl")
+	journalChunk, ok := findChunkForFile(mock.chunkRequests(), "subagents/workflows/wf_run1/journal.jsonl")
 	if !ok {
 		t.Fatal("workflow journal not uploaded")
 	}
@@ -2057,31 +2048,31 @@ func TestEngine_SyncAll_WorkflowFiles_BothCapsTrue_Uploaded(t *testing.T) {
 		t.Errorf("journal file_type = %q, want \"workflow_journal\"", journalChunk.FileType)
 	}
 	// classic flat subagent still uploaded
-	if _, ok := findChunkForFile(mock.chunkRequests, "agent-yyyyyyy1.jsonl"); !ok {
+	if _, ok := findChunkForFile(mock.chunkRequests(), "agent-yyyyyyy1.jsonl"); !ok {
 		t.Error("classic flat subagent not uploaded (regression)")
 	}
 	// excluded files never uploaded
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		if strings.HasSuffix(req.FileName, ".meta.json") || strings.HasSuffix(req.FileName, "wf_run1.json") {
 			t.Errorf("uploaded excluded file %q", req.FileName)
 		}
 	}
 
 	// probed exactly once and cached
-	if got := atomic.LoadInt32(&mock.capsRequestCount); got != 1 {
+	if got := mock.CapsRequestCount(); got != 1 {
 		t.Errorf("capabilities probed %d times, want 1", got)
 	}
 
 	// idempotent: nothing changed → second SyncAll uploads nothing new
-	before := len(mock.chunkRequests)
+	before := len(mock.chunkRequests())
 	n, err := engine.SyncAll()
 	if err != nil {
 		t.Fatalf("second SyncAll: %v", err)
 	}
-	if n != 0 || len(mock.chunkRequests) != before {
-		t.Errorf("second SyncAll uploaded %d chunks (total %d→%d), want 0 (idempotent)", n, before, len(mock.chunkRequests))
+	if n != 0 || len(mock.chunkRequests()) != before {
+		t.Errorf("second SyncAll uploaded %d chunks (total %d→%d), want 0 (idempotent)", n, before, len(mock.chunkRequests()))
 	}
-	if got := atomic.LoadInt32(&mock.capsRequestCount); got != 1 {
+	if got := mock.CapsRequestCount(); got != 1 {
 		t.Errorf("capabilities probed %d times after 2 cycles, want 1 (cached)", got)
 	}
 }
@@ -2108,16 +2099,16 @@ func TestEngine_SyncAll_WorkflowFiles_404_Skipped(t *testing.T) {
 		t.Fatalf("SyncAll: %v", err)
 	}
 
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		if strings.Contains(req.FileName, "workflows/") {
 			t.Errorf("workflow file %q uploaded despite 404 capabilities", req.FileName)
 		}
 	}
 	// rest of sync unaffected
-	if _, ok := findChunkForFile(mock.chunkRequests, "transcript.jsonl"); !ok {
+	if _, ok := findChunkForFile(mock.chunkRequests(), "transcript.jsonl"); !ok {
 		t.Error("transcript not uploaded")
 	}
-	if _, ok := findChunkForFile(mock.chunkRequests, "agent-yyyyyyy1.jsonl"); !ok {
+	if _, ok := findChunkForFile(mock.chunkRequests(), "agent-yyyyyyy1.jsonl"); !ok {
 		t.Error("classic flat subagent not uploaded")
 	}
 }
@@ -2126,7 +2117,7 @@ func TestEngine_SyncAll_WorkflowFiles_404_Skipped(t *testing.T) {
 // the agent transcript but skips the journal.
 func TestEngine_SyncAll_WorkflowFiles_JournalCapFalse_PartialUpload(t *testing.T) {
 	mock := newMockBackend(t)
-	mock.caps = &Capabilities{WorkflowFiles: true, WorkflowJournal: false}
+	mock.Caps = &Capabilities{WorkflowFiles: true, WorkflowJournal: false}
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
@@ -2145,10 +2136,10 @@ func TestEngine_SyncAll_WorkflowFiles_JournalCapFalse_PartialUpload(t *testing.T
 		t.Fatalf("SyncAll: %v", err)
 	}
 
-	if _, ok := findChunkForFile(mock.chunkRequests, "subagents/workflows/wf_run1/agent-aaaaaaa11.jsonl"); !ok {
+	if _, ok := findChunkForFile(mock.chunkRequests(), "subagents/workflows/wf_run1/agent-aaaaaaa11.jsonl"); !ok {
 		t.Error("workflow agent transcript not uploaded (workflow_files=true)")
 	}
-	if _, ok := findChunkForFile(mock.chunkRequests, "subagents/workflows/wf_run1/journal.jsonl"); ok {
+	if _, ok := findChunkForFile(mock.chunkRequests(), "subagents/workflows/wf_run1/journal.jsonl"); ok {
 		t.Error("journal uploaded despite workflow_journal=false")
 	}
 }
@@ -2158,7 +2149,7 @@ func TestEngine_SyncAll_WorkflowFiles_JournalCapFalse_PartialUpload(t *testing.T
 // and re-probes the next cycle, succeeding once the backend recovers.
 func TestEngine_SyncAll_WorkflowFiles_TransientProbe_RetriesNextCycle(t *testing.T) {
 	mock := newMockBackend(t)
-	mock.capsStatus = http.StatusInternalServerError // transient failure
+	mock.CapsStatus = http.StatusInternalServerError // transient failure
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
@@ -2179,28 +2170,28 @@ func TestEngine_SyncAll_WorkflowFiles_TransientProbe_RetriesNextCycle(t *testing
 	if _, err := engine.SyncAll(); err != nil {
 		t.Fatalf("SyncAll cycle 1: %v", err)
 	}
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		if strings.Contains(req.FileName, "workflows/") {
 			t.Errorf("workflow file %q uploaded despite transient probe failure", req.FileName)
 		}
 	}
-	if got := atomic.LoadInt32(&mock.capsRequestCount); got != 1 {
+	if got := mock.CapsRequestCount(); got != 1 {
 		t.Errorf("cycle 1 probed %d times, want 1 (once per cycle, not per file)", got)
 	}
 
 	// Backend recovers; cycle 2 re-probes and uploads.
-	mock.capsStatus = 0
-	mock.caps = &Capabilities{WorkflowFiles: true, WorkflowJournal: true}
+	mock.CapsStatus = 0
+	mock.Caps = &Capabilities{WorkflowFiles: true, WorkflowJournal: true}
 	if _, err := engine.SyncAll(); err != nil {
 		t.Fatalf("SyncAll cycle 2: %v", err)
 	}
-	if _, ok := findChunkForFile(mock.chunkRequests, "subagents/workflows/wf_run1/agent-aaaaaaa11.jsonl"); !ok {
+	if _, ok := findChunkForFile(mock.chunkRequests(), "subagents/workflows/wf_run1/agent-aaaaaaa11.jsonl"); !ok {
 		t.Error("workflow agent not uploaded after backend recovered (transient failure was cached)")
 	}
-	if _, ok := findChunkForFile(mock.chunkRequests, "subagents/workflows/wf_run1/journal.jsonl"); !ok {
+	if _, ok := findChunkForFile(mock.chunkRequests(), "subagents/workflows/wf_run1/journal.jsonl"); !ok {
 		t.Error("workflow journal not uploaded after backend recovered")
 	}
-	if got := atomic.LoadInt32(&mock.capsRequestCount); got != 2 {
+	if got := mock.CapsRequestCount(); got != 2 {
 		t.Errorf("total probes = %d, want 2 (one transient + one definitive)", got)
 	}
 }
@@ -2233,7 +2224,7 @@ func (f *fakeDescendantRegistrar) RegisterOpencodeChild(childID, localPath strin
 func TestEngine_SetDescendantRegistrar_OverridesDefault(t *testing.T) {
 	t.Helper()
 	mock := newMockBackend(t)
-	mock.caps = &Capabilities{OpencodeSubagents: true}
+	mock.Caps = &Capabilities{OpencodeSubagents: true}
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
@@ -2272,7 +2263,7 @@ func TestEngine_SetDescendantRegistrar_OverridesDefault(t *testing.T) {
 // failures are not cached.
 func TestEngine_OpencodeChildFilesAllowed_CachesDefinitiveAnswers(t *testing.T) {
 	mock := newMockBackend(t)
-	mock.caps = &Capabilities{OpencodeSubagents: true}
+	mock.Caps = &Capabilities{OpencodeSubagents: true}
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
@@ -2289,11 +2280,11 @@ func TestEngine_OpencodeChildFilesAllowed_CachesDefinitiveAnswers(t *testing.T) 
 	}
 	// resetCapsProbeForCycle is a per-cycle no-op when capsResolved is true.
 	// Re-call: should NOT re-probe.
-	before := atomic.LoadInt32(&mock.capsRequestCount)
+	before := mock.CapsRequestCount()
 	for i := 0; i < 5; i++ {
 		_ = engine.OpencodeChildFilesAllowed()
 	}
-	after := atomic.LoadInt32(&mock.capsRequestCount)
+	after := mock.CapsRequestCount()
 	if before != after {
 		t.Errorf("probed %d more times after definitive cache, want 0", after-before)
 	}
@@ -2304,7 +2295,7 @@ func TestEngine_OpencodeChildFilesAllowed_CachesDefinitiveAnswers(t *testing.T) 
 // regardless of how many times it's called.
 func TestEngine_OpencodeChildFilesAllowed_GatesOffWhenCapabilityFalse(t *testing.T) {
 	mock := newMockBackend(t)
-	mock.caps = &Capabilities{OpencodeSubagents: false}
+	mock.Caps = &Capabilities{OpencodeSubagents: false}
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
@@ -2340,11 +2331,11 @@ func TestEngine_OpencodeChildFilesAllowed_404Cached(t *testing.T) {
 	if engine.OpencodeChildFilesAllowed() {
 		t.Error("OpencodeChildFilesAllowed = true on 404 backend, want false")
 	}
-	probes := atomic.LoadInt32(&mock.capsRequestCount)
+	probes := mock.CapsRequestCount()
 	for i := 0; i < 3; i++ {
 		_ = engine.OpencodeChildFilesAllowed()
 	}
-	if got := atomic.LoadInt32(&mock.capsRequestCount); got != probes {
+	if got := mock.CapsRequestCount(); got != probes {
 		t.Errorf("probed %d times after 404 was cached, want %d (no re-probe)", got, probes)
 	}
 }
@@ -2389,10 +2380,10 @@ func codexRestartSetup(t *testing.T, mock *mockBackend) (*codextest.Fixture, *En
 		t.Fatalf("engine 1 SyncAll: %v", err)
 	}
 	childName := filepath.Base(child.Path())
-	if _, ok := findChunkForFile(mock.chunkRequests, childName); !ok {
+	if _, ok := findChunkForFile(mock.chunkRequests(), childName); !ok {
 		t.Fatalf("engine 1 never uploaded the child %s", childName)
 	}
-	mock.initResponse.Files = backendFilesFromChunks(mock.chunkRequests)
+	mock.initResponse.Files = backendFilesFromChunks(mock.chunkRequests())
 
 	engine2 := newEngineWithBackend(t, engine1.backend, nil, EngineConfig{
 		Provider:       (provider.Codex{}).Name(),
@@ -2415,12 +2406,12 @@ func TestEngine_SyncAll_CodexRestart_ChildResumesAtBackendPosition(t *testing.T)
 		t.Fatalf("engine 2 Init: %v", err)
 	}
 	child.WithRawLine(`{"type":"event_msg","payload":{"type":"agent_message","message":"after restart"}}`)
-	before := len(mock.chunkRequests)
+	before := len(mock.chunkRequests())
 
 	if _, err := engine2.SyncAll(); err != nil {
 		t.Fatalf("engine 2 SyncAll must not fail for a backend-known Codex child: %v", err)
 	}
-	got, ok := findChunkForFile(mock.chunkRequests[before:], childName)
+	got, ok := findChunkForFile(mock.chunkRequests()[before:], childName)
 	if !ok {
 		t.Fatalf("child's new line was never uploaded after restart")
 	}
@@ -2453,15 +2444,15 @@ func TestEngine_SyncAll_CodexRestart_StateDBMissing_ChildUnmatchedNoError(t *tes
 	}
 	f.WriteString(`{"type":"event_msg","payload":{"type":"agent_message","message":"root after restart"}}` + "\n")
 	f.Close()
-	before := len(mock.chunkRequests)
+	before := len(mock.chunkRequests())
 
 	if _, err := engine2.SyncAll(); err != nil {
 		t.Fatalf("SyncAll must not fail when the child is undiscoverable: %v", err)
 	}
-	if _, ok := findChunkForFile(mock.chunkRequests[before:], filepath.Base(rootPath)); !ok {
+	if _, ok := findChunkForFile(mock.chunkRequests()[before:], filepath.Base(rootPath)); !ok {
 		t.Error("root's new line was not uploaded")
 	}
-	if _, ok := findChunkForFile(mock.chunkRequests[before:], childName); ok {
+	if _, ok := findChunkForFile(mock.chunkRequests()[before:], childName); ok {
 		t.Error("child uploaded although its path is unknown")
 	}
 	if u := engine2.UnmatchedBackendFiles(); len(u) != 1 || u[0] != childName {
@@ -2490,7 +2481,7 @@ func TestEngine_SyncAll_CursorRestart_SubagentResumes(t *testing.T) {
 	if _, err := engine1.SyncAll(); err != nil {
 		t.Fatalf("engine 1 SyncAll: %v", err)
 	}
-	mock.initResponse.Files = backendFilesFromChunks(mock.chunkRequests)
+	mock.initResponse.Files = backendFilesFromChunks(mock.chunkRequests())
 	if mock.initResponse.Files["subagents/sub-1.jsonl"].LastSyncedLine != 2 {
 		t.Fatalf("engine 1 did not sync the Cursor subagent: %v", mock.initResponse.Files)
 	}
@@ -2502,12 +2493,12 @@ func TestEngine_SyncAll_CursorRestart_SubagentResumes(t *testing.T) {
 	f, _ := os.OpenFile(subPath, os.O_APPEND|os.O_WRONLY, 0o644)
 	f.WriteString(`{"role":"assistant","n":3}` + "\n")
 	f.Close()
-	before := len(mock.chunkRequests)
+	before := len(mock.chunkRequests())
 
 	if _, err := engine2.SyncAll(); err != nil {
 		t.Fatalf("engine 2 SyncAll: %v", err)
 	}
-	got, ok := findChunkForFile(mock.chunkRequests[before:], "subagents/sub-1.jsonl")
+	got, ok := findChunkForFile(mock.chunkRequests()[before:], "subagents/sub-1.jsonl")
 	if !ok {
 		t.Fatal("Cursor subagent's new line not uploaded after restart")
 	}
@@ -2519,7 +2510,7 @@ func TestEngine_SyncAll_CursorRestart_SubagentResumes(t *testing.T) {
 // Spec: Claude workflow files resume at the backend position after a restart.
 func TestEngine_SyncAll_WorkflowRestart_Resumes(t *testing.T) {
 	mock := newMockBackend(t)
-	mock.caps = &Capabilities{WorkflowFiles: true, WorkflowJournal: true}
+	mock.Caps = &Capabilities{WorkflowFiles: true, WorkflowJournal: true}
 	server := httptest.NewServer(mock)
 	defer server.Close()
 	tmpDir, transcriptPath := setupTestEnv(t, server.URL)
@@ -2533,7 +2524,7 @@ func TestEngine_SyncAll_WorkflowRestart_Resumes(t *testing.T) {
 	if _, err := engine1.SyncAll(); err != nil {
 		t.Fatalf("engine 1 SyncAll: %v", err)
 	}
-	mock.initResponse.Files = backendFilesFromChunks(mock.chunkRequests)
+	mock.initResponse.Files = backendFilesFromChunks(mock.chunkRequests())
 
 	engine2 := newEngineWithBackend(t, mustNewClient(t, server.URL, tmpDir), nil, cfg)
 	if err := engine2.Init(); err != nil {
@@ -2545,13 +2536,13 @@ func TestEngine_SyncAll_WorkflowRestart_Resumes(t *testing.T) {
 		f.WriteString(`{"type":"y"}` + "\n")
 		f.Close()
 	}
-	before := len(mock.chunkRequests)
+	before := len(mock.chunkRequests())
 
 	if _, err := engine2.SyncAll(); err != nil {
 		t.Fatalf("engine 2 SyncAll: %v", err)
 	}
 	for _, name := range []string{"subagents/workflows/wf_run1/agent-aaaaaaa11.jsonl", "subagents/workflows/wf_run1/journal.jsonl"} {
-		got, ok := findChunkForFile(mock.chunkRequests[before:], name)
+		got, ok := findChunkForFile(mock.chunkRequests()[before:], name)
 		if !ok {
 			t.Errorf("%s: new line not uploaded after restart", name)
 			continue
@@ -2751,8 +2742,8 @@ func TestEngine_SyncAll_RestartFullySynced_UnchangedFilesNotReread(t *testing.T)
 	if err != nil || chunks != 0 {
 		t.Errorf("second SyncAll: want 0 chunks and nil error, got %d, %v", chunks, err)
 	}
-	if len(mock.chunkRequests) != 0 {
-		t.Errorf("expected no uploads, got %d", len(mock.chunkRequests))
+	if n := len(mock.chunkRequests()); n != 0 {
+		t.Errorf("expected no uploads, got %d", n)
 	}
 }
 
@@ -2784,7 +2775,7 @@ func TestEngine_SyncAll_LineWrittenInTwoParts_UploadedOnceIntact(t *testing.T) {
 	}
 
 	var uploaded []string
-	for _, req := range mock.chunkRequests {
+	for _, req := range mock.chunkRequests() {
 		if req.FileName == "transcript.jsonl" {
 			if req.FirstLine != len(uploaded)+1 {
 				t.Errorf("chunk FirstLine %d is not contiguous with %d uploaded lines", req.FirstLine, len(uploaded))
