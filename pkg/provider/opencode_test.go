@@ -343,9 +343,6 @@ func TestOpencodeInstallHooksWritesPlugin(t *testing.T) {
 	if !strings.Contains(source, "session.created") {
 		t.Error("plugin file missing session.created handler")
 	}
-	if strings.Contains(source, "§BT§") {
-		t.Error("plugin file still contains §BT§ placeholders; backtick replacement failed")
-	}
 	if !strings.Contains(source, "session-start --provider opencode") {
 		t.Error("plugin file missing session-start command")
 	}
@@ -417,21 +414,30 @@ func TestOpencodeIsHooksInstalled(t *testing.T) {
 	}
 }
 
-func TestOpencodePluginSourceMatchesFile(t *testing.T) {
-	pluginDir := opencodePluginDir(t)
-	raw, err := os.ReadFile(filepath.Join(pluginDir, "confab-sync.ts"))
+// TestOpencodeInstallHooksWritesEmbeddedPluginBytes pins that InstallHooks
+// writes exactly the embedded plugin, and that the embedded plugin is exactly
+// the canonical pkg/provider/plugins/confab-sync.ts.
+func TestOpencodeInstallHooksWritesEmbeddedPluginBytes(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("CONFAB_OPENCODE_CONFIG_DIR", tmpDir)
+
+	gotPath, err := Opencode{}.InstallHooks()
+	if err != nil {
+		t.Fatalf("InstallHooks() error = %v", err)
+	}
+	installed, err := os.ReadFile(gotPath)
+	if err != nil {
+		t.Fatalf("read installed plugin: %v", err)
+	}
+	canonical, err := os.ReadFile(filepath.Join(opencodePluginDir(t), "confab-sync.ts"))
 	if err != nil {
 		t.Fatalf("read canonical plugin source: %v", err)
 	}
-
-	fileContent := string(raw)
-
-	// The file uses real backticks; the constant uses §BT§ as placeholder.
-	// Normalize the file to §BT§ form and compare.
-	fileAsConstant := strings.ReplaceAll(fileContent, "`", "§BT§")
-
-	if fileAsConstant != opencodePluginSourceRaw {
-		t.Fatal("canonical plugin source (pkg/provider/plugins/confab-sync.ts) does not match opencodePluginSourceRaw constant. Regenerate with: go generate ./pkg/provider/")
+	if string(installed) != opencodePluginSource {
+		t.Error("installed plugin bytes differ from the embedded opencodePluginSource")
+	}
+	if string(installed) != string(canonical) {
+		t.Error("installed plugin bytes differ from pkg/provider/plugins/confab-sync.ts")
 	}
 }
 
@@ -461,15 +467,14 @@ func TestOpencodeHookInputJSON(t *testing.T) {
 	}
 }
 
-// TestOpencodePluginSourceDropsServerURL pins that the bundled plugin
-// (the canonical source string) no longer references serverUrl. The
-// canonical .ts file and the bundled Go string are linted against each
-// other elsewhere; this guards the bundled copy directly.
+// TestOpencodePluginSourceDropsServerURL pins that the embedded plugin no
+// longer references serverUrl. vitest covers the plugin's behavior, but it
+// doesn't run under go test everywhere; this guard is cheap.
 func TestOpencodePluginSourceDropsServerURL(t *testing.T) {
-	if strings.Contains(opencodePluginSourceRaw, "serverUrl") {
+	if strings.Contains(opencodePluginSource, "serverUrl") {
 		t.Error("bundled plugin source still references serverUrl")
 	}
-	if strings.Contains(opencodePluginSourceRaw, "server_url") {
+	if strings.Contains(opencodePluginSource, "server_url") {
 		t.Error("bundled plugin source still emits server_url field")
 	}
 }
