@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/hookconfig"
 	"github.com/ConfabulousDev/confab/pkg/types"
 )
@@ -500,36 +499,6 @@ func (p Cursor) IsHooksInstalled() (bool, error) {
 		return false, err
 	}
 	return hookconfig.IsCursorHooksInstalled(path)
-}
-
-// InstallSkills installs confab's bundled skills (/retro) into ~/.cursor/skills/.
-// Cursor auto-loads global skills from <stateDir>/skills/ using the generic
-// SKILL.md template (kata 6kys addendum 2), so the shared install path works
-// unchanged.
-func (p Cursor) InstallSkills() error {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return err
-	}
-	return config.InstallBundledSkills(stateDir, config.SkillProviderCursor)
-}
-
-// UninstallSkills removes confab's bundled skills from ~/.cursor/skills/.
-func (p Cursor) UninstallSkills() error {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return err
-	}
-	return config.UninstallBundledSkills(stateDir)
-}
-
-// IsSkillInstalled reports whether a shipped Cursor skill exists.
-func (p Cursor) IsSkillInstalled(name string) bool {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return false
-	}
-	return config.IsBundledSkillInstalled(stateDir, name)
 }
 
 // FindParentPID walks up the process tree to find the Cursor process (CLI or

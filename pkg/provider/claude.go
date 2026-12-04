@@ -146,33 +146,6 @@ func (p ClaudeCode) UninstallHooks() (string, error) {
 	return settingsPath, nil
 }
 
-// InstallSkills installs the Claude Code skills shipped with confab (/retro).
-func (p ClaudeCode) InstallSkills() error {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return err
-	}
-	return config.InstallBundledSkills(stateDir, config.SkillProviderClaude)
-}
-
-// UninstallSkills removes the Claude Code skills shipped with confab.
-func (p ClaudeCode) UninstallSkills() error {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return err
-	}
-	return config.UninstallBundledSkills(stateDir)
-}
-
-// IsSkillInstalled reports whether a shipped Claude Code skill exists.
-func (p ClaudeCode) IsSkillInstalled(name string) bool {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return false
-	}
-	return config.IsBundledSkillInstalled(stateDir, name)
-}
-
 // WriteHookResponse writes a ClaudeHookResponse to w.
 func (ClaudeCode) WriteHookResponse(w io.Writer, suppressOutput bool, systemMessage string) error {
 	return json.NewEncoder(w).Encode(types.ClaudeHookResponse{

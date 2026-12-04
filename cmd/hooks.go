@@ -101,8 +101,8 @@ func providersByName(names []string) ([]provider.Provider, error) {
 // detectedOrNamedProviders resolves the target list for `add` subcommands
 // (hooks/skills). With an explicit providerName it scopes to that one;
 // otherwise it auto-detects installed providers (matching setup — no hardcoded
-// claude-code default). Every provider implements InstallHooks/InstallSkills,
-// so no provider is filtered out.
+// claude-code default). Every provider supports both hooks (InstallHooks) and
+// skills (provider.InstallSkills), so no provider is filtered out.
 func detectedOrNamedProviders(providerName string) ([]provider.Provider, error) {
 	if providerName != "" {
 		return providersByName([]string{providerName})

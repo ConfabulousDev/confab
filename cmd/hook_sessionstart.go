@@ -126,7 +126,7 @@ func sessionStartFromReader(r io.Reader, w io.Writer) error {
 func refreshSkills(providerName, configDir string) {
 	p, err := provider.GetWithDir(providerName, configDir)
 	if err == nil {
-		err = p.InstallSkills()
+		err = provider.InstallSkills(p)
 	}
 	if err != nil {
 		logger.Warn("Failed to refresh %s skills on SessionStart: %v", providerName, err)

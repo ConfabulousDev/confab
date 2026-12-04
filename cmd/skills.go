@@ -48,7 +48,7 @@ Installs:
 		}
 		for _, p := range targets {
 			fmt.Printf("Installing %s skills...\n", p.Name())
-			if err := p.InstallSkills(); err != nil {
+			if err := provider.InstallSkills(p); err != nil {
 				logger.Error("Failed to install %s skills: %v", p.Name(), err)
 				return fmt.Errorf("failed to install %s skills: %w", p.Name(), err)
 			}
@@ -80,7 +80,7 @@ var skillsRemoveCmd = &cobra.Command{
 		}
 		for _, p := range targets {
 			fmt.Printf("Removing %s skills...\n", p.Name())
-			if err := p.UninstallSkills(); err != nil {
+			if err := provider.UninstallSkills(p); err != nil {
 				logger.Error("Failed to remove %s skills: %v", p.Name(), err)
 				return fmt.Errorf("failed to remove %s skills: %w", p.Name(), err)
 			}

@@ -71,7 +71,7 @@ func commandArgs(t *testing.T, text, prefix string) string {
 // `confab session download` command and checks it targets the same binding.
 func runInstalledRetroStub(t *testing.T, p provider.Provider, sessionID string) {
 	t.Helper()
-	if err := p.InstallSkills(); err != nil {
+	if err := provider.InstallSkills(p); err != nil {
 		t.Fatalf("InstallSkills: %v", err)
 	}
 	stateDir, err := p.StateDir()

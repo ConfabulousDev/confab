@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/hookconfig"
 	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/ConfabulousDev/confab/pkg/types"
@@ -67,33 +66,6 @@ func (p Codex) ShouldSpawnForInput(in SessionStart) bool {
 		return false
 	}
 	return info.IsUserSession()
-}
-
-// InstallSkills installs the Codex skills shipped with confab (/retro).
-func (p Codex) InstallSkills() error {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return err
-	}
-	return config.InstallBundledSkills(stateDir, config.SkillProviderCodex)
-}
-
-// UninstallSkills removes the Codex skills shipped with confab.
-func (p Codex) UninstallSkills() error {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return err
-	}
-	return config.UninstallBundledSkills(stateDir)
-}
-
-// IsSkillInstalled reports whether a shipped Codex skill exists.
-func (p Codex) IsSkillInstalled(name string) bool {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return false
-	}
-	return config.IsBundledSkillInstalled(stateDir, name)
 }
 
 // InitTranscript reads the root rollout's session_meta and attaches the
