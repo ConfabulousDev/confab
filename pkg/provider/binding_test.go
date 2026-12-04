@@ -89,3 +89,34 @@ func TestGetWithDirUnsupportedProvider(t *testing.T) {
 		}
 	}
 }
+
+// TestBindingForTakesProviderName: BindingFor resolves the provider's default
+// dir from the registry by name, so no caller can hand it a GetWithDir
+// override and make every dir look "default" (kata r50m).
+func TestBindingForTakesProviderName(t *testing.T) {
+	defaultDir := t.TempDir()
+	t.Setenv(ClaudeStateDirEnv, defaultDir)
+	custom := t.TempDir()
+
+	if b := BindingFor(NameClaudeCode, ""); !b.IsDefault || b.Provider != NameClaudeCode {
+		t.Errorf("BindingFor(claude-code, \"\") = %+v, want default binding", b)
+	}
+	if b := BindingFor(NameClaudeCode, defaultDir); !b.IsDefault {
+		t.Errorf("BindingFor(claude-code, default dir) = %+v, want default binding", b)
+	}
+	b := BindingFor(NameClaudeCode, custom)
+	if b.IsDefault || b.Provider != NameClaudeCode || b.Dir != pathcanon.CanonicalDir(custom) {
+		t.Errorf("BindingFor(claude-code, custom) = %+v, want non-default at %q", b, pathcanon.CanonicalDir(custom))
+	}
+}
+
+// TestBindingForUnknownProviderIsNotDefault: an unknown provider name must
+// never collapse to the default binding (leak-free: a session we cannot place
+// must not sync to the default backend).
+func TestBindingForUnknownProviderIsNotDefault(t *testing.T) {
+	for _, dir := range []string{"", t.TempDir()} {
+		if b := BindingFor("not-a-provider", dir); b.IsDefault {
+			t.Errorf("BindingFor(unknown, %q) = %+v, want non-default", dir, b)
+		}
+	}
+}

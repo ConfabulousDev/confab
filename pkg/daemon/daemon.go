@@ -460,11 +460,7 @@ func openCodeMaterializedPath(externalID string) (string, error) {
 // dir) via the single provider.BindingFor chokepoint, so an empty d.configDir
 // collapses to the default binding (top-level config).
 func (d *Daemon) binding() config.Binding {
-	p, err := provider.Get(d.providerName)
-	if err != nil {
-		return config.Binding{Provider: d.providerName, Dir: d.configDir}
-	}
-	return provider.BindingFor(p, d.configDir)
+	return provider.BindingFor(d.providerName, d.configDir)
 }
 
 // tryInit attempts to initialize the sync engine and session with the backend.

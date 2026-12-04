@@ -165,3 +165,55 @@ func TestRunSetup_ConfigDir_DefaultCollapse(t *testing.T) {
 		t.Errorf("top-level backend = %q, want server", cfg.BackendURL)
 	}
 }
+
+// TestRunSetup_UnknownProviderFailsBeforeLoginAndReenable: a mistyped
+// --provider is rejected before device login, before an --api-key is stored,
+// and before sync is re-enabled (kata r50m). Before the fix, setup prompted a
+// login and silently turned sync back on, and only then failed on the name.
+func TestRunSetup_UnknownProviderFailsBeforeLoginAndReenable(t *testing.T) {
+	for _, apiKey := range []string{"", "cfb_typo_key_44444444444"} {
+		t.Run("api-key="+apiKey, func(t *testing.T) {
+			backend := &setupTestBackend{validateValid: true}
+			server := httptest.NewServer(backend)
+			t.Cleanup(server.Close)
+			setupSetupTestEnv(t)
+
+			if _, err := config.SetSyncDisabled(true); err != nil {
+				t.Fatalf("SetSyncDisabled: %v", err)
+			}
+			loginCalled := false
+			origLogin := doDeviceLoginFunc
+			doDeviceLoginFunc = func(string, string, config.Binding) error {
+				loginCalled = true
+				return nil
+			}
+			t.Cleanup(func() { doDeviceLoginFunc = origLogin })
+
+			setupProviderName = "claude" // typo for claude-code
+			setupConfigDir = ""
+			t.Cleanup(func() { setupProviderName = "" })
+
+			cmd := &cobra.Command{}
+			cmd.Flags().String("backend-url", server.URL, "")
+			cmd.Flags().String("api-key", apiKey, "")
+
+			err := runSetup(cmd, []string{})
+			if err == nil || !strings.Contains(err.Error(), `unsupported provider "claude"`) {
+				t.Fatalf("runSetup error = %v, want unsupported provider error", err)
+			}
+			if loginCalled {
+				t.Error("device login ran before the provider name was validated")
+			}
+			cfg, err := config.GetUploadConfig()
+			if err != nil {
+				t.Fatalf("GetUploadConfig: %v", err)
+			}
+			if cfg.APIKey != "" || cfg.BackendURL != "" {
+				t.Errorf("credentials stored before validation: %+v", cfg)
+			}
+			if disabled, _ := config.IsSyncDisabled(); !disabled {
+				t.Error("sync was re-enabled before the provider name was validated")
+			}
+		})
+	}
+}

@@ -35,25 +35,38 @@ func newAuthedClientForBinding(b config.Binding) (*confabhttp.Client, error) {
 	return client, nil
 }
 
-// clientForFlags resolves the authenticated client for the retrieval commands'
-// shared --provider/--config-dir flags. With both empty it takes the unchanged
-// default-binding path; otherwise it resolves the binding for the named provider
-// at the given config dir and authenticates against that backend. --config-dir
-// requires --provider (a config dir is provider-specific), mirroring setup.
-func clientForFlags(providerName, configDir string) (*confabhttp.Client, error) {
-	if providerName == "" && configDir == "" {
-		return newAuthedClient()
+// resolveProviderTarget is the one place the --provider/--config-dir flag pair
+// is validated (kata r50m). A config dir is provider-specific, so --config-dir
+// without --provider is an error. Otherwise it returns
+// provider.GetWithDir(name, dir), which rejects an unknown name and a provider
+// that cannot use a custom config dir yet. With both flags empty it returns a
+// nil provider; callers that require a provider must check for that.
+//
+// The backend binding is a separate provider.BindingFor(p.Name(), dir) call so
+// setup can create the dir in between (kata hpec).
+func resolveProviderTarget(providerName, configDir string) (provider.Provider, error) {
+	if providerName == "" {
+		if configDir != "" {
+			return nil, errors.New("--config-dir requires --provider (a config dir is provider-specific)")
+		}
+		return nil, nil
 	}
-	if configDir != "" && providerName == "" {
-		return nil, fmt.Errorf("--config-dir requires --provider (a config dir is provider-specific)")
-	}
+	return provider.GetWithDir(providerName, configDir)
+}
 
-	p, err := provider.Get(providerName)
+// clientForFlags resolves the authenticated client for the retrieval commands'
+// shared --provider/--config-dir flags. With both empty it takes the default
+// binding; otherwise it validates the flags via resolveProviderTarget and
+// authenticates against the backend bound to that (provider, config dir).
+func clientForFlags(providerName, configDir string) (*confabhttp.Client, error) {
+	p, err := resolveProviderTarget(providerName, configDir)
 	if err != nil {
 		return nil, err
 	}
-	b := provider.BindingFor(p, configDir)
-	client, err := newAuthedClientForBinding(b)
+	if p == nil {
+		return newAuthedClient()
+	}
+	client, err := newAuthedClientForBinding(provider.BindingFor(p.Name(), configDir))
 	if err != nil {
 		return nil, withSetupHint(err, p.Name(), configDir)
 	}

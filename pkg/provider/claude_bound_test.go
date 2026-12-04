@@ -28,7 +28,7 @@ func setupBoundClaudeDirs(t *testing.T) (bound, unbound, root string) {
 			t.Fatalf("mkdir: %v", err)
 		}
 	}
-	if err := config.SetBindingCredentials(BindingFor(ClaudeCode{}, bound), "https://b1.example", "cfb_test_abcdefghijklmnopqrstuvwxyz"); err != nil {
+	if err := config.SetBindingCredentials(BindingFor(NameClaudeCode, bound), "https://b1.example", "cfb_test_abcdefghijklmnopqrstuvwxyz"); err != nil {
 		t.Fatalf("SetBindingCredentials: %v", err)
 	}
 	return bound, unbound, root

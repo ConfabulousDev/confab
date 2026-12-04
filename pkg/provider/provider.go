@@ -355,14 +355,19 @@ func Get(name string) (Provider, error) {
 	return p, nil
 }
 
-// BindingFor resolves the backend binding for p's (provider, configDir). It is
+// BindingFor resolves the backend binding for (provider name, configDir). It is
 // the single place that pairs a provider with config-dir binding resolution
-// (kata hpec): it fills in the provider's DEFAULT config dir so an empty (or
-// canonically-default) configDir collapses to the default binding (top-level
-// config). Pass a default provider (from Get), NOT a GetWithDir override —
-// the override's StateDir() is the custom dir itself and would always look
-// "default".
-func BindingFor(p Provider, configDir string) config.Binding {
+// (kata hpec): it looks up the registered provider's DEFAULT config dir so an
+// empty (or canonically-default) configDir collapses to the default binding
+// (top-level config). It takes a name, not a Provider, so a GetWithDir
+// override (whose StateDir() is the custom dir) can never make every dir look
+// "default" (kata r50m). An unknown name yields a non-default binding, so a
+// session that cannot be placed never syncs to the default backend.
+func BindingFor(name, configDir string) config.Binding {
+	p, err := Get(name)
+	if err != nil {
+		return config.Binding{Provider: name, Dir: configDir}
+	}
 	def, _ := p.StateDir()
 	return config.ResolveBinding(p.Name(), configDir, def)
 }

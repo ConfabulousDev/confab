@@ -108,7 +108,7 @@ type RedactionPattern struct {
 //
 // This returns the DEFAULT/global config (top-level backend_url + api_key). For
 // anything scoped to a specific session or provider config dir, use
-// GetUploadConfigFor(provider.BindingFor(p, configDir)) instead — calling this
+// GetUploadConfigFor(provider.BindingFor(name, configDir)) instead — calling this
 // directly for a custom-config-dir session silently yields the wrong backend
 // (kata hpec).
 func GetUploadConfig() (*UploadConfig, error) {
@@ -277,21 +277,6 @@ func (c *UploadConfig) Validate() error {
 	}
 
 	return nil
-}
-
-// EnsureAuthenticated reads the config and verifies it has valid credentials
-// Returns the config if authenticated, or an error if not configured
-func EnsureAuthenticated() (*UploadConfig, error) {
-	cfg, err := GetUploadConfig()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get config: %w", err)
-	}
-
-	if cfg.BackendURL == "" || cfg.APIKey == "" {
-		return nil, fmt.Errorf("not authenticated. Run 'confab login' first")
-	}
-
-	return cfg, nil
 }
 
 // ParseLogLevel parses a log level string and returns the corresponding logger.Level.
