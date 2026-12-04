@@ -114,7 +114,7 @@ func runUninstall(in io.Reader, w io.Writer, yes bool) error {
 		} else {
 			backups = append(backups, hookconfig.ListBackups(path)...)
 		}
-		if err := t.p.UninstallSkills(); err != nil {
+		if err := provider.UninstallSkills(t.p); err != nil {
 			ok = false
 			fmt.Fprintf(w, "✗ %s: failed to remove skills: %v\n", t.label(), err)
 			failures++

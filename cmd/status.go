@@ -124,7 +124,7 @@ func printHooksRow(p provider.Provider) {
 func printSkillsRow(p provider.Provider) {
 	var parts []string
 	for _, name := range config.BundledSkillNames() {
-		parts = append(parts, fmt.Sprintf("/%s %s", name, checkmark(p.IsSkillInstalled(name))))
+		parts = append(parts, fmt.Sprintf("/%s %s", name, checkmark(provider.IsSkillInstalled(p, name))))
 	}
 	fmt.Printf("  Skills: %s\n", strings.Join(parts, ", "))
 }

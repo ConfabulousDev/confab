@@ -132,7 +132,7 @@ func TestUninstallRemovesEverythingFromEveryProviderAndKeepsUserContent(t *testi
 				t.Fatalf("install %s hooks: %v", name, err)
 			}
 		}
-		if err := p.InstallSkills(); err != nil {
+		if err := provider.InstallSkills(p); err != nil {
 			t.Fatalf("install %s skills: %v", name, err)
 		}
 	}
@@ -140,7 +140,7 @@ func TestUninstallRemovesEverythingFromEveryProviderAndKeepsUserContent(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bound.InstallSkills(); err != nil {
+	if err := provider.InstallSkills(bound); err != nil {
 		t.Fatal(err)
 	}
 
@@ -167,7 +167,7 @@ func TestUninstallRemovesEverythingFromEveryProviderAndKeepsUserContent(t *testi
 		}
 	}
 	for _, p := range []provider.Provider{mustGet(t, provider.NameClaudeCode), mustGet(t, provider.NameCodex), mustGet(t, provider.NameCursor), mustGet(t, provider.NameOpencode), bound} {
-		if p.IsSkillInstalled("retro") {
+		if provider.IsSkillInstalled(p, "retro") {
 			t.Errorf("%s retro skill still installed", p.Name())
 		}
 	}

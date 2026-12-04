@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/ConfabulousDev/confab/pkg/confabpath"
-	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/ConfabulousDev/confab/pkg/types"
 )
@@ -143,30 +142,6 @@ func (p Opencode) IsHooksInstalled() (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
-}
-
-func (p Opencode) InstallSkills() error {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return err
-	}
-	return config.InstallBundledSkills(stateDir, config.SkillProviderOpencode)
-}
-
-func (p Opencode) UninstallSkills() error {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return err
-	}
-	return config.UninstallBundledSkills(stateDir)
-}
-
-func (p Opencode) IsSkillInstalled(name string) bool {
-	stateDir, err := p.StateDir()
-	if err != nil {
-		return false
-	}
-	return config.IsBundledSkillInstalled(stateDir, name)
 }
 
 func (Opencode) WriteHookResponse(w io.Writer, _ bool, _ string) error {

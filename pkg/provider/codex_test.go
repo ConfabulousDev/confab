@@ -315,8 +315,8 @@ func TestCodexInstallSkillsInstallsBundledSkills(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv(CodexStateDirEnv, tmpDir)
 
-	if err := (Codex{}).InstallSkills(); err != nil {
-		t.Fatalf("Codex.InstallSkills() error = %v", err)
+	if err := InstallSkills(Codex{}); err != nil {
+		t.Fatalf("InstallSkills(Codex) error = %v", err)
 	}
 
 	for _, skill := range []string{"retro"} {

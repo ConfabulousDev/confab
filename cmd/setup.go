@@ -202,7 +202,7 @@ func installForProvider(p provider.Provider) error {
 		fmt.Println("  ✓ hooks installed")
 	}
 
-	if err := p.InstallSkills(); err != nil {
+	if err := provider.InstallSkills(p); err != nil {
 		fmt.Printf("  ✗ skills install failed: %v\n", err)
 		return err
 	}

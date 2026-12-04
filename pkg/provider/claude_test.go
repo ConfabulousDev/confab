@@ -151,7 +151,7 @@ func TestClaudeCodeInstallSkills(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv(ClaudeStateDirEnv, tmpDir)
 
-	if err := (ClaudeCode{}).InstallSkills(); err != nil {
+	if err := InstallSkills(ClaudeCode{}); err != nil {
 		t.Fatalf("InstallSkills() error = %v", err)
 	}
 	for _, skill := range []string{"retro"} {
