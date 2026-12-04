@@ -30,7 +30,7 @@ Skills use **lazy disclosure** (kata 9298). The installed `SKILL.md` is a short 
 ## Key Types
 
 - **`UploadConfig`** — Confabulous Code's configuration (backend URL, API key, redaction settings)
-- **`ParseLogLevel(string)`** — translates a config `log_level` value to `logger.Level`. Called from `pkg/loginit` at process startup.
+- **`ParseLogLevel(string)`** — translates a config `log_level` value to `logger.Level`. Called from `cmd/root.go` (`applyLogLevel`) at process startup.
 - **`RedactionConfig`** — Redaction enabled flag, use_default_patterns, custom pattern list
 - **`RedactionPattern`** — Individual redaction pattern (name, regex, type, capture group, field pattern)
 
@@ -74,4 +74,4 @@ Tests cover config validation, bindings, `ReadFileIfExists`, and bundled skill i
 
 **Uses:** `pkg/confabpath` (`~/.confab` path-builder for `getConfigPath`), `pkg/pathcanon` (binding keys, the dir baked into skill stubs), `pkg/utils` (`ShellSingleQuote` for skill commands), `pkg/logger`. This package cannot import `pkg/provider` (`pkg/provider` imports `pkg/hookconfig`, which imports `pkg/config`), which is why the `SkillProvider*` names are copies.
 
-**Used by:** `cmd/` (setup, login, hooks, status), `pkg/daemon/` (state dir), `pkg/hookconfig/` (`ReadFileIfExists`, `WriteFileAtomic`, `GetBinaryPath`, tool-name constants), `pkg/http/` (upload config), `pkg/loginit/` (`GetUploadConfig`, `ParseLogLevel`), `pkg/provider/` (provider paths, skills install), `pkg/redactor/` (redaction patterns), `pkg/sync/` (upload config)
+**Used by:** `cmd/` (setup, login, hooks, status), `pkg/daemon/` (state dir), `pkg/hookconfig/` (`ReadFileIfExists`, `WriteFileAtomic`, `GetBinaryPath`, tool-name constants), `pkg/http/` (upload config), `pkg/provider/` (provider paths, skills install), `pkg/redactor/` (redaction patterns), `pkg/sync/` (upload config)
