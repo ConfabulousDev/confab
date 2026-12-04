@@ -220,7 +220,7 @@ func TestOpencodeMaterializeWritesCompleteMessages(t *testing.T) {
 
 	out := filepath.Join(t.TempDir(), "messages.jsonl")
 	reader := NewOpenCodeDBReader(b.Path())
-	n, err := MaterializeOpenCodeSession(context.Background(), reader, sid, out, 0)
+	n, err := MaterializeOpenCodeSession(context.Background(), reader, sid, out)
 	if err != nil {
 		t.Fatalf("MaterializeOpenCodeSession: %v", err)
 	}

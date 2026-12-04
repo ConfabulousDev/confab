@@ -194,13 +194,13 @@ func (p ClaudeCode) AnnotateChunk(c ChunkView, _ bool, redact func(string) strin
 	return AnnotationResult{SummaryLinks: meta.SummaryLinks}
 }
 
-// DefaultCWD returns filepath.Dir(transcriptPath); Claude has no richer
-// per-session CWD source.
 // OnAlreadyRunning is a no-op for Claude Code: hook deduplication is the
 // normal path (Claude fires SessionStart on every turn). See Provider
 // interface doc for the OpenCode-specific behavior.
 func (ClaudeCode) OnAlreadyRunning(string) {}
 
+// DefaultCWD returns filepath.Dir(transcriptPath); Claude has no richer
+// per-session CWD source.
 func (p ClaudeCode) DefaultCWD(transcriptPath string) string {
 	return filepath.Dir(transcriptPath)
 }

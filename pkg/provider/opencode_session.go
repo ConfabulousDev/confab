@@ -10,7 +10,7 @@ import (
 
 // OpenCode message/part assembly + completeness gating.
 //
-// A "session" is fetched from the OpenCode HTTP API as a list of envelopes,
+// A "session" is read from OpenCode's local SQLite DB as a list of envelopes,
 // one per conversation message: {info: <message>, parts: [<part>, ...]}. The
 // daemon materializes each *complete* envelope as one JSONL line (the backend's
 // OpenCode provider parses exactly this {info, parts} shape).
@@ -172,26 +172,36 @@ func ocFirstUserMessageText(lines []string) (string, error) {
 		if err := json.Unmarshal([]byte(line), &env); err != nil {
 			return "", fmt.Errorf("decode envelope: %w", err)
 		}
-		info, err := ocPeekInfo(env.Info)
-		if err != nil {
-			return "", err
+		text, isUser, err := ocUserMessageText(env)
+		if err != nil || isUser {
+			return text, err
 		}
-		if info.Role != ocRoleUser {
-			continue
-		}
-		for _, raw := range env.Parts {
-			var part ocTextPart
-			if err := json.Unmarshal(raw, &part); err != nil {
-				return "", fmt.Errorf("decode text part: %w", err)
-			}
-			if part.Type != ocPartTypeText {
-				continue
-			}
-			if text := strings.TrimSpace(part.Text); text != "" {
-				return text, nil
-			}
-		}
-		return "", nil // first user message has no usable text part
 	}
 	return "", nil
+}
+
+// ocUserMessageText reports whether env is a user message and, if so, its
+// first non-blank text part (trimmed). A user message with no usable text part
+// returns ("", true, nil), so callers stop at the first user message.
+func ocUserMessageText(env ocRawEnvelope) (text string, isUser bool, err error) {
+	info, err := ocPeekInfo(env.Info)
+	if err != nil {
+		return "", false, err
+	}
+	if info.Role != ocRoleUser {
+		return "", false, nil
+	}
+	for _, raw := range env.Parts {
+		var part ocTextPart
+		if err := json.Unmarshal(raw, &part); err != nil {
+			return "", true, fmt.Errorf("decode text part: %w", err)
+		}
+		if part.Type != ocPartTypeText {
+			continue
+		}
+		if text := strings.TrimSpace(part.Text); text != "" {
+			return text, true, nil
+		}
+	}
+	return "", true, nil
 }

@@ -134,7 +134,7 @@ func (d *Daemon) ensureChildMaterialized(childID, localPath string) {
 		logger.Info("OpenCode child first seen at shutdown; materializing once: session=%s", childID)
 		ctx, cancel := context.WithDeadline(context.Background(), d.lateChildDeadline)
 		defer cancel()
-		if _, err := provider.MaterializeOpenCodeSession(ctx, d.dbReader, childID, localPath, 0); err != nil {
+		if _, err := provider.MaterializeOpenCodeSession(ctx, d.dbReader, childID, localPath); err != nil {
 			logger.Warn("OpenCode child %s: materialize at shutdown failed (captured on resume): %v", childID, err)
 		}
 		return
@@ -143,7 +143,7 @@ func (d *Daemon) ensureChildMaterialized(childID, localPath string) {
 	// A failure here is retried at once by the collector goroutine, which
 	// owns the Warn cadence, so it only logs at Debug.
 	ctx, cancel := context.WithTimeout(context.Background(), childPrimeTimeout)
-	_, err := provider.MaterializeOpenCodeSession(ctx, d.dbReader, childID, localPath, 0)
+	_, err := provider.MaterializeOpenCodeSession(ctx, d.dbReader, childID, localPath)
 	cancel()
 	if err != nil {
 		logger.Debug("OpenCode child %s: first reconcile failed; collector will retry: %v", childID, err)

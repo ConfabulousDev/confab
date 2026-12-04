@@ -47,6 +47,17 @@ func NewOpenCodeDBReader(dbPath string) *OpenCodeDBReader {
 	return &OpenCodeDBReader{path: dbPath}
 }
 
+// NewDefaultOpenCodeDBReader resolves OpenCodeDBPath (honors
+// CONFAB_OPENCODE_DB / XDG_DATA_HOME) and returns a reader for it. It does
+// not open the DB.
+func NewDefaultOpenCodeDBReader() (*OpenCodeDBReader, error) {
+	dbPath, err := OpenCodeDBPath()
+	if err != nil {
+		return nil, err
+	}
+	return NewOpenCodeDBReader(dbPath), nil
+}
+
 // ReadSession returns messages for sessionID strictly greater than
 // sinceMessageID (pass "" for a full read), as raw {info, parts} envelopes
 // ordered by (message.time_created, message.id) and by part.id within each
@@ -309,9 +320,9 @@ func (r *OpenCodeDBReader) FirstUserMessageText(ctx context.Context, sessionID s
 	defer db.Close()
 
 	// Pull the first few messages with their parts, ordered the same way
-	// ReadSession orders them, then reuse the shared extraction helper that
-	// AnnotateChunk uses so offline and live first-user-message logic stay
-	// identical.
+	// ReadSession orders them, then apply the per-envelope helper that
+	// AnnotateChunk's ocFirstUserMessageText also uses, so offline and live
+	// first-user-message logic stay identical.
 	const query = `
 		SELECT m.id, m.session_id, m.data, p.id, p.session_id, p.data
 		FROM (
@@ -333,15 +344,13 @@ func (r *OpenCodeDBReader) FirstUserMessageText(ctx context.Context, sessionID s
 	if err != nil {
 		return "", err
 	}
-	lines := make([]string, 0, len(envs))
 	for _, e := range envs {
-		line, err := json.Marshal(e)
-		if err != nil {
-			return "", fmt.Errorf("marshal envelope: %w", err)
+		text, isUser, err := ocUserMessageText(e)
+		if err != nil || isUser {
+			return text, err
 		}
-		lines = append(lines, string(line))
 	}
-	return ocFirstUserMessageText(lines)
+	return "", nil
 }
 
 // firstUserMessageScanLimit bounds the FirstUserMessageText secondary read.
@@ -462,8 +471,7 @@ func (r *OpenCodeDBReader) ReadSessionInfo(ctx context.Context, sessionID string
 // openRO opens the OpenCode SQLite DB read-only with the standard
 // busy_timeout pragma. Verifies the file exists first so the caller gets a
 // clear "db not found" error rather than a driver-internal one. Shared by
-// ReadSession (collector path) and ReadSessionInfo (resume path) so the
-// DSN flags stay in lockstep.
+// every OpenCodeDBReader query so the DSN flags stay in lockstep.
 func (r *OpenCodeDBReader) openRO() (*sql.DB, error) {
 	if _, err := os.Stat(r.path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
