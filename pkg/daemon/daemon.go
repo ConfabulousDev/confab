@@ -232,11 +232,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 			return fmt.Errorf("failed to derive OpenCode materialized path: %w", err)
 		}
 		d.transcriptPath = path
-		dbPath, err := provider.OpenCodeDBPath()
+		reader, err := provider.NewDefaultOpenCodeDBReader()
 		if err != nil {
 			return fmt.Errorf("failed to resolve OpenCode db path: %w", err)
 		}
-		d.dbReader = provider.NewOpenCodeDBReader(dbPath)
+		d.dbReader = reader
 	}
 
 	// Save state for duplicate detection. Done after transcript exists so we

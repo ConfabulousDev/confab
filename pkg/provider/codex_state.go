@@ -53,7 +53,6 @@ type CodexThreadRow struct {
 	RolloutPath      string
 	CWD              string
 	Model            string
-	Source           string
 	ThreadSource     string
 	AgentPath        string
 	AgentRole        string
@@ -410,7 +409,6 @@ SELECT
     t.rollout_path,
     COALESCE(t.cwd, ''),
     COALESCE(t.model, ''),
-    COALESCE(t.source, ''),
     COALESCE(t.thread_source, ''),
     COALESCE(t.agent_path, ''),
     COALESCE(t.agent_role, ''),
@@ -430,7 +428,7 @@ JOIN threads t ON t.id = d.thread_uuid
 		var r CodexThreadRow
 		if err := rows.Scan(
 			&r.ThreadUUID, &r.ParentThreadUUID, &r.RolloutPath,
-			&r.CWD, &r.Model, &r.Source, &r.ThreadSource,
+			&r.CWD, &r.Model, &r.ThreadSource,
 			&r.AgentPath, &r.AgentRole, &r.AgentNickname,
 		); err != nil {
 			logger.Warn("codex list_subtree: row scan failed: %v", err)

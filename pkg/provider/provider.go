@@ -220,7 +220,6 @@ type Provider interface {
 	CLIBinaryName() string
 	StateDir() (string, error)
 	FindParentPID() int
-	IsProcess(pid int) bool
 
 	// SupportsCommitLinking reports whether this provider's hook system
 	// can drive bidirectional GitHub linking (commit-trailer + PR-body
@@ -311,11 +310,6 @@ type Provider interface {
 	// top-most user session — callers that want the unwalked rollout use
 	// provider-specific methods.
 	FindSessionByID(partialID string) (id, transcriptPath string, err error)
-
-	// ExtractMetadata parses summary, first user message, and
-	// (Claude-only) summary links from in-memory transcript lines.
-	// Implementations cap the line count to bound cost.
-	ExtractMetadata(lines []string) SessionMetadata
 
 	// DefaultCWD returns the working directory to record alongside an
 	// upload for this transcript path. Claude derives from the path;

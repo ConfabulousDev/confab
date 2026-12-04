@@ -13,9 +13,8 @@ import (
 )
 
 // CodexSessionInfo is the rich Codex-specific session metadata returned
-// by ScanCodexSessions and ReadSessionInfo. Internal callers (cmd/save.go,
-// engine init paths) need the extras (CWD, Model, AgentRole, ...) that
-// don't fit on the cross-provider SessionInfo.
+// by scanCodexSessions and ReadSessionInfo. It carries the extras (CWD,
+// Model, AgentRole, ...) that don't fit on the cross-provider SessionInfo.
 type CodexSessionInfo struct {
 	SessionID   string
 	RolloutPath string
@@ -161,11 +160,9 @@ func (Codex) SessionIDFromRolloutPath(path string) (string, bool) {
 	return matches[1], true
 }
 
-// ScanCodexSessions returns the rich Codex-specific session info for every
-// user-initiated rollout. Internal callers that need CodexSessionInfo's
-// extras (CWD, Model, AgentRole, ...) use this directly; the cross-provider
-// Provider.ScanSessions interface method projects to []SessionInfo.
-func (p Codex) ScanCodexSessions() ([]CodexSessionInfo, error) {
+// scanCodexSessions returns the rich Codex-specific session info for every
+// user-initiated rollout; ScanSessions projects it to []SessionInfo.
+func (p Codex) scanCodexSessions() ([]CodexSessionInfo, error) {
 	sessionsDir, err := p.SessionsDir()
 	if err != nil {
 		return nil, err
@@ -191,36 +188,30 @@ func (p Codex) ScanCodexSessions() ([]CodexSessionInfo, error) {
 	return sessions, nil
 }
 
-// ScanSessions projects ScanCodexSessions to the cross-provider
+// ScanSessions projects scanCodexSessions to the cross-provider
 // SessionInfo shape. FirstUserMessage is extracted from each rollout's
 // first user-message event_msg line, in either shape Codex emits (capped
 // to maxLinesForExtraction). Sessions are returned oldest first to match
 // Claude's ordering.
 func (p Codex) ScanSessions() ([]SessionInfo, error) {
-	codex, err := p.ScanCodexSessions()
+	codex, err := p.scanCodexSessions()
 	if err != nil {
 		return nil, err
 	}
 	sessions := make([]SessionInfo, 0, len(codex))
 	for _, s := range codex {
+		// A read error degrades to an empty title; the list tolerates it.
+		lines, _ := readHeadLines(s.RolloutPath)
 		sessions = append(sessions, SessionInfo{
 			SessionID:        s.SessionID,
 			TranscriptPath:   s.RolloutPath,
 			ProjectPath:      s.CWD,
 			ModTime:          s.ModTime,
 			SizeBytes:        s.SizeBytes,
-			FirstUserMessage: p.firstUserMessageForScan(s.RolloutPath),
+			FirstUserMessage: p.ExtractFirstUserMessageFromLines(lines),
 		})
 	}
 	return sessions, nil
-}
-
-// firstUserMessageForScan reads the head of a rollout file and extracts
-// the first user message from it. Errors degrade silently to "" — the
-// list command tolerates missing titles.
-func (p Codex) firstUserMessageForScan(path string) string {
-	lines, _ := readHeadLines(path)
-	return p.ExtractFirstUserMessageFromLines(lines)
 }
 
 // FindSessionByID resolves a full or partial UUID to the ROOT thread's
@@ -228,7 +219,7 @@ func (p Codex) firstUserMessageForScan(path string) string {
 // to the top-most user session via WalkUpToRoot so callers transparently
 // upload the whole tree.
 func (p Codex) FindSessionByID(partialID string) (string, string, error) {
-	id, _, err := p.findRolloutByID(partialID, false)
+	id, _, err := p.findRolloutByID(partialID)
 	if err != nil {
 		return "", "", err
 	}
@@ -241,7 +232,7 @@ func (p Codex) FindSessionByID(partialID string) (string, string, error) {
 		// thread the DB doesn't carry a rollout_path for (e.g., the
 		// firing UUID already IS the root). Fall back to scanning the
 		// sessions directory for the root's rollout file by filename.
-		_, p2, err := p.findRolloutByID(rootID, false)
+		_, p2, err := p.findRolloutByID(rootID)
 		if err == nil {
 			rootPath = p2
 		}
@@ -249,10 +240,10 @@ func (p Codex) FindSessionByID(partialID string) (string, string, error) {
 	return rootID, rootPath, nil
 }
 
-// findRolloutByID is the shared implementation: scans the sessions directory
-// for rollouts whose filename UUID matches partialID, optionally filtering
-// out non-user (subagent) rollouts.
-func (p Codex) findRolloutByID(partialID string, userOnly bool) (string, string, error) {
+// findRolloutByID scans the sessions directory for the one rollout whose
+// filename UUID has the prefix partialID. It matches on filenames only (no
+// rollout reads) and accepts subagent rollouts as themselves.
+func (p Codex) findRolloutByID(partialID string) (string, string, error) {
 	sessionsDir, err := p.SessionsDir()
 	if err != nil {
 		return "", "", err
@@ -276,14 +267,6 @@ func (p Codex) findRolloutByID(partialID string, userOnly bool) (string, string,
 	match, err := uniqueMatch(partialID, matches)
 	if err != nil {
 		return "", "", err
-	}
-
-	info, err := p.ReadSessionInfo(match.path)
-	if err != nil {
-		return "", "", err
-	}
-	if userOnly && !info.IsUserSession() {
-		return "", "", fmt.Errorf("session not found: %q", partialID)
 	}
 	return match.id, match.path, nil
 }

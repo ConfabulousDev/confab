@@ -170,10 +170,9 @@ func (c *OpenCodeCollector) reconcile(ctx context.Context) (int, error) {
 //
 // Reuses the collector's reconcile — same completeness gating, ULID ordering,
 // stop-at-first-incomplete, and idempotent re-seed from any existing file — so
-// offline and live materialization can never diverge. interval is only used as
-// the warn cadence floor; pass 0 for the default.
-func MaterializeOpenCodeSession(ctx context.Context, source ocSource, sessionID, outputPath string, interval time.Duration) (int, error) {
-	c := NewOpenCodeCollector(source, sessionID, outputPath, interval)
+// offline and live materialization can never diverge.
+func MaterializeOpenCodeSession(ctx context.Context, source ocSource, sessionID, outputPath string) (int, error) {
+	c := NewOpenCodeCollector(source, sessionID, outputPath, 0)
 	if err := c.seed(); err != nil {
 		return 0, err
 	}

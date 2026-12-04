@@ -60,7 +60,7 @@ func (r *opencodeOfflineRegistrar) RegisterOpencodeChild(childID, localPath stri
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), opencodeSaveMaterializeTimeout)
 	defer cancel()
-	if _, err := provider.MaterializeOpenCodeSession(ctx, r.source, childID, localPath, 0); err != nil {
+	if _, err := provider.MaterializeOpenCodeSession(ctx, r.source, childID, localPath); err != nil {
 		logger.Warn("opencode save: materialize child %s failed: %v", childID, err)
 		return
 	}
@@ -78,11 +78,10 @@ func setupOpencodeSaveEngine(engine *sync.Engine, providerName string) error {
 	if providerName != provider.NameOpencode {
 		return nil
 	}
-	dbPath, err := provider.OpenCodeDBPath()
+	reader, err := provider.NewDefaultOpenCodeDBReader()
 	if err != nil {
 		return err
 	}
-	reader := provider.NewOpenCodeDBReader(dbPath)
 	engine.SetDescendantRegistrar(newOpencodeOfflineRegistrar(engine, reader))
 	return nil
 }

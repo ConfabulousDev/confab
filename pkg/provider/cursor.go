@@ -19,9 +19,8 @@ import (
 const CursorStateDirEnv = "CONFAB_CURSOR_DIR"
 
 // Cursor contains Cursor-specific local behavior (cursor-agent CLI + Cursor
-// desktop IDE). This T2 scope covers the core provider: registration, types,
-// path derivation, and process matching. Hook installation, daemon wiring,
-// transcript parsing, and subagent capture are fleshed out in T3–T6.
+// desktop IDE): path derivation, hook install, transcript parsing and
+// discovery, process matching, and subagent capture (cursor_subagents.go).
 type Cursor struct{}
 
 var _ Provider = Cursor{}
@@ -491,8 +490,9 @@ func (p Cursor) UninstallHooks() (string, error) {
 	return hookconfig.UninstallCursorHooks(path)
 }
 
-// IsHooksInstalled reports true only when both managed Cursor hook events
-// (sessionStart + sessionEnd) carry a confab command.
+// IsHooksInstalled reports true only when all four managed Cursor hook events
+// (sessionStart, sessionEnd, preToolUse, postToolUse) carry a confab command;
+// a legacy lifecycle-only install reads as not installed.
 func (p Cursor) IsHooksInstalled() (bool, error) {
 	path, err := p.hooksPath()
 	if err != nil {

@@ -232,3 +232,34 @@ func TestOpencodeFirstUserMessageText(t *testing.T) {
 		})
 	}
 }
+
+func TestOcUserMessageText(t *testing.T) {
+	tests := []struct {
+		name       string
+		env        ocRawEnvelope
+		wantText   string
+		wantIsUser bool
+		wantErr    bool
+	}{
+		{"user with text", env(`{"role":"user"}`, `{"type":"text","text":"  hello  "}`), "hello", true, false},
+		{"user skips blank and non-text parts", env(`{"role":"user"}`, `{"type":"file"}`, `{"type":"text","text":"   "}`, `{"type":"text","text":"second"}`), "second", true, false},
+		{"user without a text part", env(`{"role":"user"}`, `{"type":"file"}`), "", true, false},
+		{"assistant is not a user message", env(`{"role":"assistant"}`, `{"type":"text","text":"hi"}`), "", false, false},
+		{"malformed info", env(`{"role":`), "", false, true},
+		{"malformed part", env(`{"role":"user"}`, `{"type":`), "", true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			text, isUser, err := ocUserMessageText(tt.env)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if text != tt.wantText || isUser != tt.wantIsUser {
+				t.Errorf("ocUserMessageText = (%q, %v), want (%q, %v)", text, isUser, tt.wantText, tt.wantIsUser)
+			}
+		})
+	}
+}

@@ -55,9 +55,9 @@ func TestCodexScanSessionsFiltersSubagents(t *testing.T) {
 	writeCodexRollout(t, sessionsDir, subagentID, `"thread_source":"subagent","cwd":"/work/agent","agent_role":"reviewer"`)
 	writeCodexRollout(t, sessionsDir, memoryID, `"thread_source":"memory_consolidation","cwd":"/work/memory"`)
 
-	sessions, err := Codex{}.ScanCodexSessions()
+	sessions, err := Codex{}.scanCodexSessions()
 	if err != nil {
-		t.Fatalf("ScanCodexSessions() error = %v", err)
+		t.Fatalf("scanCodexSessions() error = %v", err)
 	}
 	if len(sessions) != 1 {
 		t.Fatalf("expected 1 top-level user session, got %d", len(sessions))
@@ -70,30 +70,43 @@ func TestCodexScanSessionsFiltersSubagents(t *testing.T) {
 	}
 }
 
-func TestCodexFindSessionByIDUsesFilenameBeforeMetadata(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Setenv(CodexStateDirEnv, tmpDir)
+// TestCodexFindSessionByIDResolvesMalformedRolloutByFilename pins that the
+// lookup matches on the rollout filename alone: a malformed session_meta (or
+// one whose id differs from the filename) must not fail a valid match.
+func TestCodexFindSessionByIDResolvesMalformedRolloutByFilename(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+	}{
+		{"malformed session_meta", `{"type":"session_meta","payload":` + "\n"},
+		{"session_meta id differs", `{"type":"session_meta","payload":{"id":"different-id","thread_source":"user","cwd":"/work/user"}}` + "\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			t.Setenv(CodexStateDirEnv, tmpDir)
 
-	sessionsDir := filepath.Join(tmpDir, "sessions", "2026", "05", "12")
-	if err := os.MkdirAll(sessionsDir, 0700); err != nil {
-		t.Fatalf("failed to create sessions dir: %v", err)
-	}
-	sessionID := "44444444-4444-4444-4444-444444444444"
-	path := filepath.Join(sessionsDir, "rollout-2026-05-12T18-06-53-"+sessionID+".jsonl")
-	line := `{"type":"session_meta","payload":{"id":"different-id","thread_source":"user","cwd":"/work/user"}}` + "\n"
-	if err := os.WriteFile(path, []byte(line), 0600); err != nil {
-		t.Fatalf("failed to write rollout: %v", err)
-	}
+			sessionsDir := filepath.Join(tmpDir, "sessions", "2026", "05", "12")
+			if err := os.MkdirAll(sessionsDir, 0700); err != nil {
+				t.Fatalf("failed to create sessions dir: %v", err)
+			}
+			sessionID := "44444444-4444-4444-4444-444444444444"
+			path := filepath.Join(sessionsDir, "rollout-2026-05-12T18-06-53-"+sessionID+".jsonl")
+			if err := os.WriteFile(path, []byte(tc.line), 0600); err != nil {
+				t.Fatalf("failed to write rollout: %v", err)
+			}
 
-	gotID, gotPath, err := (Codex{}).findRolloutByID("44444444", true)
-	if err != nil {
-		t.Fatalf("findRolloutByID(userOnly=true) error = %v", err)
-	}
-	if gotID != sessionID {
-		t.Fatalf("id = %q, want %q", gotID, sessionID)
-	}
-	if !strings.Contains(gotPath, sessionID) {
-		t.Fatalf("path = %q, want filename-derived session", gotPath)
+			gotID, gotPath, err := (Codex{}).FindSessionByID("44444444")
+			if err != nil {
+				t.Fatalf("FindSessionByID error = %v", err)
+			}
+			if gotID != sessionID {
+				t.Errorf("id = %q, want %q", gotID, sessionID)
+			}
+			if gotPath != path {
+				t.Errorf("path = %q, want %q", gotPath, path)
+			}
+		})
 	}
 }
 
@@ -688,9 +701,9 @@ sidebar = true
 	}
 }
 
-// TestCodexfindRolloutByIDHelper covers findRolloutByID (codex_discovery.go:210)
-// which was 0% before. Unlike FindUserSession, this accepts subagent
-// rollouts and does NOT walk up to the root.
+// TestCodexfindRolloutByIDHelper covers findRolloutByID. Unlike
+// FindSessionByID, it accepts subagent rollouts as themselves and does NOT
+// walk up to the root.
 func TestCodexfindRolloutByIDHelper(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv(CodexStateDirEnv, tmpDir)
@@ -717,7 +730,7 @@ func TestCodexfindRolloutByIDHelper(t *testing.T) {
 			wantID:  userID,
 		},
 		{
-			name:    "subagent rollout also resolves (unlike FindUserSession)",
+			name:    "subagent rollout also resolves (no walk-up)",
 			partial: subagentID,
 			wantID:  subagentID,
 		},
@@ -739,7 +752,7 @@ func TestCodexfindRolloutByIDHelper(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotID, gotPath, err := (Codex{}).findRolloutByID(tt.partial, false)
+			gotID, gotPath, err := (Codex{}).findRolloutByID(tt.partial)
 			if tt.wantErr != "" {
 				if err == nil {
 					t.Fatalf("findRolloutByID(%q): got no error, want substring %q", tt.partial, tt.wantErr)

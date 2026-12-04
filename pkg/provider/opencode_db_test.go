@@ -751,3 +751,31 @@ func TestReadSessionInfoMissingDBReturnsError(t *testing.T) {
 		t.Fatal("expected error when DB file is missing, got nil")
 	}
 }
+
+// TestNewDefaultOpenCodeDBReaderUsesResolvedPath asserts the helper binds the
+// reader to OpenCodeDBPath (env override honored) without opening the DB.
+func TestNewDefaultOpenCodeDBReaderUsesResolvedPath(t *testing.T) {
+	custom := filepath.Join(t.TempDir(), "absent.db")
+	t.Setenv(OpenCodeDBEnv, custom)
+	r, err := NewDefaultOpenCodeDBReader()
+	if err != nil {
+		t.Fatalf("NewDefaultOpenCodeDBReader: %v", err)
+	}
+	if r.path != custom {
+		t.Errorf("reader path = %q, want %q", r.path, custom)
+	}
+	if _, err := os.Stat(custom); !os.IsNotExist(err) {
+		t.Errorf("NewDefaultOpenCodeDBReader touched the DB path: stat err = %v", err)
+	}
+}
+
+// TestNewDefaultOpenCodeDBReaderPropagatesPathError asserts a path-resolution
+// failure (no env override, no XDG, no home) surfaces as an error.
+func TestNewDefaultOpenCodeDBReaderPropagatesPathError(t *testing.T) {
+	t.Setenv(OpenCodeDBEnv, "")
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("HOME", "")
+	if r, err := NewDefaultOpenCodeDBReader(); err == nil {
+		t.Errorf("NewDefaultOpenCodeDBReader = %+v, nil; want an error without HOME", r)
+	}
+}

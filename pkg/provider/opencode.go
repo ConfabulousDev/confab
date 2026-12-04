@@ -81,11 +81,10 @@ func (p Opencode) ParseSessionHook(r io.Reader) (SessionStart, error) {
 // SessionStart hook, so we'd rather fall back to empty defaults than
 // visibly stall opencode under DB contention.
 func resolveOpencodeSessionInfo(sessionID string) (cwd, parentID string, _ error) {
-	dbPath, err := OpenCodeDBPath()
+	reader, err := NewDefaultOpenCodeDBReader()
 	if err != nil {
 		return "", "", fmt.Errorf("resolve db path: %w", err)
 	}
-	reader := NewOpenCodeDBReader(dbPath)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	return reader.ReadSessionInfo(ctx, sessionID)
@@ -188,12 +187,11 @@ func (Opencode) DiscoverDescendants(reg DescendantRegistrar, externalID string) 
 		return nil
 	}
 
-	dbPath, err := OpenCodeDBPath()
+	reader, err := NewDefaultOpenCodeDBReader()
 	if err != nil {
 		logger.Warn("OpenCode DB path resolve failed: %v", err)
 		return nil
 	}
-	reader := NewOpenCodeDBReader(dbPath)
 
 	ctx, cancel := context.WithTimeout(context.Background(), opencodeListDescendantsTimeout)
 	defer cancel()
@@ -291,10 +289,6 @@ func (Opencode) FindParentPID() int {
 	return 0
 }
 
-func (Opencode) IsProcess(pid int) bool {
-	return opencodeProcessPattern.MatchString(getProcName(pid))
-}
-
 var opencodeProcessPattern = regexp.MustCompile(`(?i)\bopencode\b`)
 
 func (p Opencode) StateDir() (string, error) {
@@ -347,11 +341,10 @@ const opencodeScanTimeout = 10 * time.Second
 // TranscriptPath is left empty here: OpenCode has no on-disk transcript, so the
 // path is produced lazily by FindSessionByID (which materializes on demand).
 func (Opencode) ScanSessions() ([]SessionInfo, error) {
-	dbPath, err := OpenCodeDBPath()
+	reader, err := NewDefaultOpenCodeDBReader()
 	if err != nil {
 		return nil, err
 	}
-	reader := NewOpenCodeDBReader(dbPath)
 
 	ctx, cancel := context.WithTimeout(context.Background(), opencodeScanTimeout)
 	defer cancel()
@@ -389,16 +382,15 @@ func (Opencode) ScanSessions() ([]SessionInfo, error) {
 // providers: a unique prefix is required (ambiguous → error). Honors
 // CONFAB_OPENCODE_DB; a missing/unreadable DB returns a clear error.
 func (Opencode) FindSessionByID(partialID string) (string, string, error) {
-	dbPath, err := OpenCodeDBPath()
+	reader, err := NewDefaultOpenCodeDBReader()
 	if err != nil {
 		return "", "", err
 	}
-	reader := NewOpenCodeDBReader(dbPath)
 
 	ctx, cancel := context.WithTimeout(context.Background(), opencodeScanTimeout)
 	defer cancel()
 
-	rootID, err := resolveOpencodeRoot(ctx, reader, partialID)
+	rootID, err := findOpencodeRootByPrefix(ctx, reader, partialID)
 	if err != nil {
 		return "", "", err
 	}
@@ -407,17 +399,17 @@ func (Opencode) FindSessionByID(partialID string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if _, err := MaterializeOpenCodeSession(ctx, reader, rootID, outputPath, 0); err != nil {
+	if _, err := MaterializeOpenCodeSession(ctx, reader, rootID, outputPath); err != nil {
 		return "", "", fmt.Errorf("materialize opencode session %s: %w", rootID, err)
 	}
 	return rootID, outputPath, nil
 }
 
-// resolveOpencodeRoot resolves a (partial) session id to its full root id. It
-// prefix-matches against ALL sessions (roots and descendants) so a user can
-// pass any id from a tree; a descendant match walks up to its root via
+// findOpencodeRootByPrefix resolves a (partial) session id to its full root
+// id. It prefix-matches against ALL sessions (roots and descendants) so a user
+// can pass any id from a tree; a descendant match walks up to its root via
 // ResolveOpencodeRoot. A unique match is required.
-func resolveOpencodeRoot(ctx context.Context, reader *OpenCodeDBReader, partialID string) (string, error) {
+func findOpencodeRootByPrefix(ctx context.Context, reader *OpenCodeDBReader, partialID string) (string, error) {
 	matches, err := reader.MatchSessionIDs(ctx, partialID)
 	if err != nil {
 		return "", err
@@ -427,8 +419,4 @@ func resolveOpencodeRoot(ctx context.Context, reader *OpenCodeDBReader, partialI
 		return "", err
 	}
 	return reader.ResolveOpencodeRoot(ctx, match)
-}
-
-func (Opencode) ExtractMetadata([]string) SessionMetadata {
-	return SessionMetadata{}
 }
