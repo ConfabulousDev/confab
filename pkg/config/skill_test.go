@@ -5,6 +5,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -150,8 +151,32 @@ func TestBundledSkillRenderersRejectUnknownSkill(t *testing.T) {
 	if _, err := bundledSkillStub(SkillProviderClaude, "", "nope"); err == nil {
 		t.Error("bundledSkillStub(unknown) returned nil error")
 	}
-	if err := InstallBundledSkill(t.TempDir(), SkillProviderClaude, "nope"); err == nil {
-		t.Error("InstallBundledSkill(unknown) returned nil error")
+	if err := installBundledSkill(t.TempDir(), SkillProviderClaude, "nope"); err == nil {
+		t.Error("installBundledSkill(unknown) returned nil error")
+	}
+}
+
+// TestBundledSkillRegistry: the one ordered registry drives the names (in
+// install order, as a copy callers cannot mutate) and the unknown-skill error,
+// which lists every available skill.
+func TestBundledSkillRegistry(t *testing.T) {
+	names := BundledSkillNames()
+	if want := []string{retroSkillName}; !slices.Equal(names, want) {
+		t.Fatalf("BundledSkillNames() = %v, want %v", names, want)
+	}
+	names[0] = "mutated"
+	if got := BundledSkillNames()[0]; got != retroSkillName {
+		t.Errorf("BundledSkillNames() must return a copy; registry now starts with %q", got)
+	}
+
+	_, err := lookupBundledSkill("nope")
+	if err == nil || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "available: "+retroSkillName) {
+		t.Errorf("lookupBundledSkill(unknown) error = %v, want one naming the skill and listing %q", err, retroSkillName)
+	}
+	for _, name := range BundledSkillNames() {
+		if _, err := lookupBundledSkill(name); err != nil {
+			t.Errorf("lookupBundledSkill(%q) = %v, want every listed skill to resolve", name, err)
+		}
 	}
 }
 
@@ -160,8 +185,8 @@ func TestBundledSkillRenderersRejectUnknownSkill(t *testing.T) {
 // a backup.
 func TestInstallBundledSkill_SkipsWriteWhenIdentical(t *testing.T) {
 	stateDir := t.TempDir()
-	if err := InstallBundledSkill(stateDir, SkillProviderCodex, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderCodex, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 	path := SkillPath(stateDir, retroSkillName)
 	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
@@ -169,8 +194,8 @@ func TestInstallBundledSkill_SkipsWriteWhenIdentical(t *testing.T) {
 		t.Fatalf("Chtimes: %v", err)
 	}
 
-	if err := InstallBundledSkill(stateDir, SkillProviderCodex, retroSkillName); err != nil {
-		t.Fatalf("second InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderCodex, retroSkillName); err != nil {
+		t.Fatalf("second installBundledSkill() failed: %v", err)
 	}
 
 	info, err := os.Stat(path)
@@ -189,11 +214,11 @@ func TestInstallBundledSkill_SkipsWriteWhenIdentical(t *testing.T) {
 // provider, so a file holding another provider's stub counts as different.
 func TestInstallBundledSkill_RewritesForOtherProvider(t *testing.T) {
 	stateDir := t.TempDir()
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
-	if err := InstallBundledSkill(stateDir, SkillProviderCodex, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderCodex, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 	got := readSkill(t, stateDir)
 	if want := mustStub(t, SkillProviderCodex, "", retroSkillName); got != want {
@@ -204,8 +229,8 @@ func TestInstallBundledSkill_RewritesForOtherProvider(t *testing.T) {
 func TestInstallBundledSkill(t *testing.T) {
 	stateDir := t.TempDir()
 
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 
 	path := SkillPath(stateDir, retroSkillName)
@@ -222,8 +247,8 @@ func TestInstallBundledSkill(t *testing.T) {
 func TestInstallBundledSkill_CreatesParentDirs(t *testing.T) {
 	stateDir := t.TempDir()
 
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 
 	dir := filepath.Dir(SkillPath(stateDir, retroSkillName))
@@ -239,12 +264,12 @@ func TestInstallBundledSkill_CreatesParentDirs(t *testing.T) {
 func TestUninstallBundledSkill(t *testing.T) {
 	stateDir := t.TempDir()
 
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 
-	if err := UninstallBundledSkill(stateDir, retroSkillName); err != nil {
-		t.Fatalf("UninstallBundledSkill() failed: %v", err)
+	if err := uninstallBundledSkill(stateDir, retroSkillName); err != nil {
+		t.Fatalf("uninstallBundledSkill() failed: %v", err)
 	}
 
 	path := SkillPath(stateDir, retroSkillName)
@@ -261,8 +286,8 @@ func TestUninstallBundledSkill(t *testing.T) {
 func TestUninstallBundledSkill_NotInstalled(t *testing.T) {
 	stateDir := t.TempDir()
 
-	if err := UninstallBundledSkill(stateDir, retroSkillName); err != nil {
-		t.Fatalf("UninstallBundledSkill() failed on non-existent skill: %v", err)
+	if err := uninstallBundledSkill(stateDir, retroSkillName); err != nil {
+		t.Fatalf("uninstallBundledSkill() failed on non-existent skill: %v", err)
 	}
 }
 
@@ -273,8 +298,8 @@ func TestIsBundledSkillInstalled(t *testing.T) {
 		t.Error("IsBundledSkillInstalled() = true before install")
 	}
 
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 
 	if !IsBundledSkillInstalled(stateDir, retroSkillName) {
@@ -285,8 +310,8 @@ func TestIsBundledSkillInstalled(t *testing.T) {
 func TestInstallBundledSkill_BackupOnUpdate(t *testing.T) {
 	stateDir := t.TempDir()
 
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 
 	path := SkillPath(stateDir, retroSkillName)
@@ -295,8 +320,8 @@ func TestInstallBundledSkill_BackupOnUpdate(t *testing.T) {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 
 	bakContent, err := os.ReadFile(path + ".bak")
@@ -312,8 +337,8 @@ func TestInstallBundledSkill_BackupOnUpdate(t *testing.T) {
 
 	// A further install finds the file current: the single backup keeps the
 	// user's content rather than being overwritten with the stub.
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 	bakContent, err = os.ReadFile(path + ".bak")
 	if err != nil {
@@ -375,8 +400,8 @@ func TestInstallBundledSkills_Idempotent(t *testing.T) {
 func TestInstallBundledSkill_FailsWhenBackupFails(t *testing.T) {
 	stateDir := t.TempDir()
 
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 
 	path := SkillPath(stateDir, retroSkillName)
@@ -389,8 +414,8 @@ func TestInstallBundledSkill_FailsWhenBackupFails(t *testing.T) {
 		t.Fatalf("Mkdir(bakPath) failed: %v", err)
 	}
 
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err == nil {
-		t.Fatal("InstallBundledSkill() returned nil, want error when backup write fails")
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err == nil {
+		t.Fatal("installBundledSkill() returned nil, want error when backup write fails")
 	}
 
 	got, err := os.ReadFile(path)
@@ -409,8 +434,8 @@ func TestInstallBundledSkill_FailsWhenBackupFails(t *testing.T) {
 // canonical binding key, single-quoted for the shell.
 func TestRetroStubBakesConfigDirForClaude(t *testing.T) {
 	stateDir := t.TempDir()
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 	want := "confab skills show retro --provider claude-code --config-dir '" + pathcanon.CanonicalDir(stateDir) + "'\n"
 	if got := readSkill(t, stateDir); !strings.Contains(got, want) {
@@ -424,8 +449,8 @@ func TestRetroStubHasNoConfigDirForOtherProviders(t *testing.T) {
 	for _, p := range []string{SkillProviderCodex, SkillProviderOpencode, SkillProviderCursor} {
 		t.Run(p, func(t *testing.T) {
 			stateDir := t.TempDir()
-			if err := InstallBundledSkill(stateDir, p, retroSkillName); err != nil {
-				t.Fatalf("InstallBundledSkill() failed: %v", err)
+			if err := installBundledSkill(stateDir, p, retroSkillName); err != nil {
+				t.Fatalf("installBundledSkill() failed: %v", err)
 			}
 			got := readSkill(t, stateDir)
 			if strings.Contains(got, "--config-dir") {
@@ -445,8 +470,8 @@ func TestRetroStubQuotesConfigDirWithSpacesAndQuotes(t *testing.T) {
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 	quoted := "'" + strings.ReplaceAll(pathcanon.CanonicalDir(stateDir), "'", `'\''`) + "'"
 	if !strings.Contains(quoted, `my claude'\''s dir`) {
@@ -512,8 +537,8 @@ func TestInstallBundledSkill_RewritesStubWithoutConfigDir(t *testing.T) {
 	if err := os.WriteFile(path, []byte(oldStub), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := InstallBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
-		t.Fatalf("InstallBundledSkill() failed: %v", err)
+	if err := installBundledSkill(stateDir, SkillProviderClaude, retroSkillName); err != nil {
+		t.Fatalf("installBundledSkill() failed: %v", err)
 	}
 	if got := readSkill(t, stateDir); !strings.Contains(got, "--config-dir") {
 		t.Errorf("old stub must be rewritten with --config-dir; got:\n%s", got)

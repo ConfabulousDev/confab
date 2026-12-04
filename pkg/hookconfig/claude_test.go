@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/ConfabulousDev/confab/pkg/config"
 )
 
 // pinBinaryPath pins the binary path written into hook commands for the
@@ -36,7 +34,7 @@ func tempSettingsPath(t *testing.T) string {
 }
 
 // eventCommands returns every hook command under eventName, in file order.
-func eventCommands(settings *config.ClaudeSettings, eventName string) []string {
+func eventCommands(settings *claudeSettings, eventName string) []string {
 	var cmds []string
 	for _, entry := range settings.GetEventHooks(eventName) {
 		entryMap, _ := entry.(map[string]any)
@@ -58,16 +56,16 @@ func writeSettings(t *testing.T, path, content string) {
 	}
 }
 
-func readSettingsAt(t *testing.T, path string) *config.ClaudeSettings {
+func readSettingsAt(t *testing.T, path string) *claudeSettings {
 	t.Helper()
-	settings, err := config.ReadSettingsAt(path)
+	settings, err := readClaudeSettings(path)
 	if err != nil {
-		t.Fatalf("ReadSettingsAt: %v", err)
+		t.Fatalf("readClaudeSettings: %v", err)
 	}
 	return settings
 }
 
-func assertCommands(t *testing.T, settings *config.ClaudeSettings, eventName string, want []string) {
+func assertCommands(t *testing.T, settings *claudeSettings, eventName string, want []string) {
 	t.Helper()
 	got := eventCommands(settings, eventName)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -435,8 +433,8 @@ func TestInstallClaudeHooksWritesNothingWhenHooksIsNotAnObject(t *testing.T) {
 	mtime := backdate(t, path)
 
 	_, err := InstallClaudeHooks(path)
-	if !errors.Is(err, config.ErrHooksTypeMismatch) {
-		t.Fatalf("InstallClaudeHooks error = %v, want ErrHooksTypeMismatch", err)
+	if !errors.Is(err, errHooksTypeMismatch) {
+		t.Fatalf("InstallClaudeHooks error = %v, want errHooksTypeMismatch", err)
 	}
 	assertUntouched(t, path, original, mtime)
 }

@@ -259,9 +259,9 @@ func newCodexEditor() (codexEditor, error) {
 // program landing between that re-read and the rename is still lost.
 func (e codexEditor) apply(configPath string, mode codexEditMode) error {
 	for range codexEditAttempts {
-		original, exists, err := readCodexConfig(configPath)
+		original, exists, err := config.ReadFileIfExists(configPath)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to read Codex config: %w", err)
 		}
 		if !exists && mode == codexModeUninstall {
 			return nil
@@ -282,9 +282,9 @@ func (e codexEditor) apply(configPath string, mode codexEditMode) error {
 		if e.beforeRecheck != nil {
 			e.beforeRecheck()
 		}
-		current, stillExists, err := readCodexConfig(configPath)
+		current, stillExists, err := config.ReadFileIfExists(configPath)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to read Codex config: %w", err)
 		}
 		if stillExists != exists || !bytes.Equal(current, original) {
 			continue
@@ -315,27 +315,17 @@ func (e codexEditor) announce(notices []string) {
 	}
 }
 
-// readCodexConfig reads configPath; a missing file is not an error but
-// reports exists = false.
-func readCodexConfig(configPath string) (data []byte, exists bool, err error) {
-	data, err = os.ReadFile(configPath)
-	if os.IsNotExist(err) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, fmt.Errorf("failed to read Codex config: %w", err)
-	}
-	return data, true, nil
-}
-
 // codexHooksOutdated reports whether configPath holds a full confab hook set
 // (IsCodexHooksInstalled) that a refresh would change. That is the whole
 // definition of outdated: it covers the matcher, status message, trusted
 // hash, trust key, binary path, stale markers and duplicates.
 func codexHooksOutdated(configPath, binPath string) (bool, error) {
-	data, exists, err := readCodexConfig(configPath)
-	if err != nil || !exists {
-		return false, err
+	data, exists, err := config.ReadFileIfExists(configPath)
+	if err != nil {
+		return false, fmt.Errorf("failed to read Codex config: %w", err)
+	}
+	if !exists {
+		return false, nil
 	}
 	installed, err := codexHooksInstalledIn(data)
 	if err != nil || !installed {

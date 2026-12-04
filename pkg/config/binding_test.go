@@ -198,25 +198,6 @@ func TestExplicitDefaultDirEqualsBare(t *testing.T) {
 	}
 }
 
-// TestHasBindingsShortCircuit: HasBindings is false for a config with no
-// bindings (single-dir users) and true once a binding exists.
-func TestHasBindingsShortCircuit(t *testing.T) {
-	withTempConfig(t, &UploadConfig{BackendURL: "https://b0.example", APIKey: "cfb_default_key_000000"})
-	if has, err := HasBindings("claude-code"); err != nil || has {
-		t.Errorf("HasBindings(no bindings) = %v,%v; want false,nil", has, err)
-	}
-
-	withTempConfig(t, &UploadConfig{
-		BackendURL: "https://b0.example", APIKey: "cfb_default_key_000000",
-		Bindings: map[string]map[string]BindingCreds{
-			"claude-code": {"/some/dir": {BackendURL: "https://b1.example", APIKey: "cfb_custom_key_111111"}},
-		},
-	})
-	if has, err := HasBindings("claude-code"); err != nil || !has {
-		t.Errorf("HasBindings(with binding) = %v,%v; want true,nil", has, err)
-	}
-}
-
 func TestSyncDisabledMissingConfigReadsEnabled(t *testing.T) {
 	path := withTempConfig(t, nil)
 	disabled, err := IsSyncDisabled()

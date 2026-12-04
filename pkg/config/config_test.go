@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestEnsureAuthenticatedFor guards the auth gate every backend command goes
@@ -237,407 +236,6 @@ func TestValidateAPIKey(t *testing.T) {
 	}
 }
 
-// makeHook creates a hook map with type and command
-func makeHook(hookType, command string) map[string]any {
-	return map[string]any{
-		"type":    hookType,
-		"command": command,
-	}
-}
-
-// makeMatcher creates a matcher with the given matcher string and hooks
-func makeMatcher(matcher string, hooks ...map[string]any) map[string]any {
-	hooksList := make([]any, len(hooks))
-	for i, h := range hooks {
-		hooksList[i] = h
-	}
-	return map[string]any{
-		"matcher": matcher,
-		"hooks":   hooksList,
-	}
-}
-
-// setTestHook sets a hook for an event in the settings using raw map manipulation.
-// Panics on error since this is a test helper that should never fail in normal conditions.
-func setTestHook(settings *ClaudeSettings, eventName string, matchers ...map[string]any) {
-	matchersList := make([]any, len(matchers))
-	for i, m := range matchers {
-		matchersList[i] = m
-	}
-	if err := settings.SetEventHooks(eventName, matchersList); err != nil {
-		panic("setTestHook: " + err.Error())
-	}
-}
-
-func TestAtomicUpdateSettings_Success(t *testing.T) {
-	// Create temp directory for test
-	tmpDir := t.TempDir()
-
-	// Set up test environment
-	oldEnv := os.Getenv(ClaudeStateDirEnv)
-	os.Setenv(ClaudeStateDirEnv, tmpDir)
-	defer os.Setenv(ClaudeStateDirEnv, oldEnv)
-
-	// Create settings directory
-	settingsDir := filepath.Join(tmpDir)
-	os.MkdirAll(settingsDir, 0755)
-
-	// Test basic atomic update
-	err := AtomicUpdateSettings(func(settings *ClaudeSettings) error {
-		setTestHook(settings, "TestHook",
-			makeMatcher("*", makeHook("command", "test")),
-		)
-		return nil
-	})
-
-	if err != nil {
-		t.Fatalf("AtomicUpdateSettings failed: %v", err)
-	}
-
-	// Verify the update was persisted
-	settings, err := ReadSettings()
-	if err != nil {
-		t.Fatalf("ReadSettings failed: %v", err)
-	}
-
-	eventHooks := settings.GetEventHooks("TestHook")
-	if len(eventHooks) != 1 {
-		t.Errorf("Expected 1 TestHook matcher, got %d", len(eventHooks))
-	}
-}
-
-func TestAtomicUpdateSettings_ConcurrentUpdates(t *testing.T) {
-	// Create temp directory for test
-	tmpDir := t.TempDir()
-
-	// Set up test environment
-	oldEnv := os.Getenv(ClaudeStateDirEnv)
-	os.Setenv(ClaudeStateDirEnv, tmpDir)
-	defer os.Setenv(ClaudeStateDirEnv, oldEnv)
-
-	// Create settings directory
-	settingsDir := filepath.Join(tmpDir)
-	os.MkdirAll(settingsDir, 0755)
-
-	// Run multiple sequential updates to test atomic read-modify-write
-	// (True concurrent updates with optimistic locking can legitimately fail
-	// after max retries, so we test sequential updates that each preserve
-	// previous data - this is the actual use case we care about)
-	const numUpdates = 5
-
-	for i := 0; i < numUpdates; i++ {
-		hookName := "Hook" + string(rune('A'+i))
-
-		err := AtomicUpdateSettings(func(settings *ClaudeSettings) error {
-			setTestHook(settings, hookName,
-				makeMatcher("*", makeHook("command", hookName)),
-			)
-			return nil
-		})
-		if err != nil {
-			t.Errorf("Update for %s failed: %v", hookName, err)
-		}
-	}
-
-	// Verify all updates were persisted (each update should preserve previous hooks)
-	settings, err := ReadSettings()
-	if err != nil {
-		t.Fatalf("ReadSettings failed: %v", err)
-	}
-
-	// All hooks should be present
-	hooksMap, _ := settings.GetHooksMap()
-	if len(hooksMap) != numUpdates {
-		t.Errorf("Expected %d hooks, got %d. Hooks present: %v", numUpdates, len(hooksMap), getHookNames(hooksMap))
-	}
-}
-
-// Helper to get hook names for debugging
-func getHookNames(hooksMap map[string]any) []string {
-	var names []string
-	for name := range hooksMap {
-		names = append(names, name)
-	}
-	return names
-}
-
-func TestAtomicUpdateSettings_UpdateFunctionError(t *testing.T) {
-	// Create temp directory for test
-	tmpDir := t.TempDir()
-
-	// Set up test environment
-	oldEnv := os.Getenv(ClaudeStateDirEnv)
-	os.Setenv(ClaudeStateDirEnv, tmpDir)
-	defer os.Setenv(ClaudeStateDirEnv, oldEnv)
-
-	// Create settings directory
-	settingsDir := filepath.Join(tmpDir)
-	os.MkdirAll(settingsDir, 0755)
-
-	// Test that update function errors are propagated
-	testErr := "test error"
-	err := AtomicUpdateSettings(func(settings *ClaudeSettings) error {
-		return &customError{msg: testErr}
-	})
-
-	if err == nil {
-		t.Fatal("Expected error, got nil")
-	}
-
-	if err.Error() != "update function failed: "+testErr {
-		t.Errorf("Expected error message to contain %q, got %q", testErr, err.Error())
-	}
-}
-
-func TestAtomicUpdateSettings_Retry(t *testing.T) {
-	// Create temp directory for test
-	tmpDir := t.TempDir()
-
-	// Set up test environment
-	oldEnv := os.Getenv(ClaudeStateDirEnv)
-	os.Setenv(ClaudeStateDirEnv, tmpDir)
-	defer os.Setenv(ClaudeStateDirEnv, oldEnv)
-
-	// Create settings directory and initial file
-	settingsDir := filepath.Join(tmpDir)
-	os.MkdirAll(settingsDir, 0755)
-
-	// Create initial settings
-	err := AtomicUpdateSettings(func(settings *ClaudeSettings) error {
-		setTestHook(settings, "Initial",
-			makeMatcher("*", makeHook("command", "initial")),
-		)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("Failed to create initial settings: %v", err)
-	}
-
-	// Simulate a concurrent modification that gets retried
-	attemptCount := 0
-	err = AtomicUpdateSettings(func(settings *ClaudeSettings) error {
-		attemptCount++
-
-		// On first attempt, modify the file externally to trigger retry
-		if attemptCount == 1 {
-			// Sleep briefly to ensure we're past the mtime read
-			time.Sleep(5 * time.Millisecond)
-
-			// Modify the file externally
-			err := AtomicUpdateSettings(func(s *ClaudeSettings) error {
-				setTestHook(s, "External",
-					makeMatcher("*", makeHook("command", "external")),
-				)
-				return nil
-			})
-			if err != nil {
-				t.Logf("External update failed: %v", err)
-			}
-		}
-
-		setTestHook(settings, "Test",
-			makeMatcher("*", makeHook("command", "test")),
-		)
-		return nil
-	})
-
-	if err != nil {
-		t.Fatalf("AtomicUpdateSettings failed: %v", err)
-	}
-
-	// Should have retried at least once
-	if attemptCount < 2 {
-		t.Errorf("Expected at least 2 attempts (with retry), got %d", attemptCount)
-	}
-
-	// Verify both updates are present
-	settings, err := ReadSettings()
-	if err != nil {
-		t.Fatalf("ReadSettings failed: %v", err)
-	}
-
-	hooksMap, _ := settings.GetHooksMap()
-	if _, ok := hooksMap["Test"]; !ok {
-		t.Error("Test hook not found after retry")
-	}
-	if _, ok := hooksMap["External"]; !ok {
-		t.Error("External hook not found")
-	}
-}
-
-// customError is a helper for testing error propagation
-type customError struct {
-	msg string
-}
-
-func (e *customError) Error() string {
-	return e.msg
-}
-
-func TestAtomicUpdateSettings_PreservesUnknownFields(t *testing.T) {
-	// This test ensures we don't lose data when updating settings.
-	// Previously, the code only preserved the "hooks" field and dropped
-	// everything else - this was a critical data loss bug.
-
-	tmpDir := t.TempDir()
-
-	oldEnv := os.Getenv(ClaudeStateDirEnv)
-	os.Setenv(ClaudeStateDirEnv, tmpDir)
-	defer os.Setenv(ClaudeStateDirEnv, oldEnv)
-
-	settingsPath := filepath.Join(tmpDir, "settings.json")
-
-	// Write a settings file with multiple top-level fields
-	initialSettings := `{
-  "hooks": {
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "echo pre"}]}]
-  },
-  "permissions": {
-    "allow": ["Read", "Write"],
-    "deny": ["Bash"]
-  },
-  "apiKeys": {
-    "anthropic": "sk-test-key"
-  },
-  "customField": "custom-value",
-  "nestedObject": {
-    "level1": {
-      "level2": "deep-value"
-    }
-  },
-  "arrayField": ["item1", "item2", "item3"]
-}`
-
-	if err := os.WriteFile(settingsPath, []byte(initialSettings), 0644); err != nil {
-		t.Fatalf("Failed to write initial settings: %v", err)
-	}
-
-	// Now update just the hooks via AtomicUpdateSettings
-	err := AtomicUpdateSettings(func(settings *ClaudeSettings) error {
-		setTestHook(settings, "SessionStart",
-			makeMatcher("*", makeHook("command", "confab sync start")),
-		)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("AtomicUpdateSettings failed: %v", err)
-	}
-
-	// Read back the raw file and verify ALL fields are preserved
-	data, err := os.ReadFile(settingsPath)
-	if err != nil {
-		t.Fatalf("Failed to read settings file: %v", err)
-	}
-
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
-		t.Fatalf("Failed to unmarshal settings: %v", err)
-	}
-
-	// Check hooks were updated
-	hooks, ok := raw["hooks"].(map[string]any)
-	if !ok {
-		t.Fatal("hooks field missing or wrong type")
-	}
-	if _, ok := hooks["SessionStart"]; !ok {
-		t.Error("SessionStart hook was not added")
-	}
-	if _, ok := hooks["PreToolUse"]; !ok {
-		t.Error("PreToolUse hook was lost")
-	}
-
-	// Check all other fields are preserved
-	if _, ok := raw["permissions"]; !ok {
-		t.Error("permissions field was lost - DATA LOSS BUG!")
-	}
-	if _, ok := raw["apiKeys"]; !ok {
-		t.Error("apiKeys field was lost - DATA LOSS BUG!")
-	}
-	if raw["customField"] != "custom-value" {
-		t.Errorf("customField was lost or changed - DATA LOSS BUG! got: %v", raw["customField"])
-	}
-	if _, ok := raw["nestedObject"]; !ok {
-		t.Error("nestedObject field was lost - DATA LOSS BUG!")
-	}
-	if _, ok := raw["arrayField"]; !ok {
-		t.Error("arrayField was lost - DATA LOSS BUG!")
-	}
-
-	// Verify nested structure is intact
-	nested, ok := raw["nestedObject"].(map[string]any)
-	if !ok {
-		t.Fatal("nestedObject wrong type")
-	}
-	level1, ok := nested["level1"].(map[string]any)
-	if !ok {
-		t.Fatal("nestedObject.level1 wrong type")
-	}
-	if level1["level2"] != "deep-value" {
-		t.Errorf("nestedObject.level1.level2 was lost or changed, got: %v", level1["level2"])
-	}
-
-	// Verify array is intact
-	arr, ok := raw["arrayField"].([]any)
-	if !ok {
-		t.Fatal("arrayField wrong type")
-	}
-	if len(arr) != 3 {
-		t.Errorf("arrayField length changed, expected 3, got %d", len(arr))
-	}
-}
-
-func TestGetEventHooks_MalformedSettings(t *testing.T) {
-	// Test that getEventHooks handles malformed settings gracefully
-
-	t.Run("hooks is not a map", func(t *testing.T) {
-		settings := &ClaudeSettings{
-			raw: map[string]any{
-				"hooks": "not a map", // Wrong type
-			},
-		}
-		result := settings.GetEventHooks("SessionStart")
-		if result != nil {
-			t.Errorf("Expected nil for malformed hooks, got %v", result)
-		}
-	})
-
-	t.Run("event hooks is not an array", func(t *testing.T) {
-		settings := &ClaudeSettings{
-			raw: map[string]any{
-				"hooks": map[string]any{
-					"SessionStart": "not an array", // Wrong type
-				},
-			},
-		}
-		result := settings.GetEventHooks("SessionStart")
-		if result != nil {
-			t.Errorf("Expected nil for malformed event hooks, got %v", result)
-		}
-	})
-
-	t.Run("hooks does not exist", func(t *testing.T) {
-		settings := &ClaudeSettings{
-			raw: map[string]any{},
-		}
-		result := settings.GetEventHooks("SessionStart")
-		if result != nil {
-			t.Errorf("Expected nil for missing hooks, got %v", result)
-		}
-	})
-
-	t.Run("event does not exist", func(t *testing.T) {
-		settings := &ClaudeSettings{
-			raw: map[string]any{
-				"hooks": map[string]any{},
-			},
-		}
-		result := settings.GetEventHooks("SessionStart")
-		if result != nil {
-			t.Errorf("Expected nil for missing event, got %v", result)
-		}
-	})
-}
-
 func TestParseLogLevel(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -815,6 +413,73 @@ func TestEnsureDefaultRedaction(t *testing.T) {
 		}
 		if cfg2.APIKey != "cfb_test-key-1234567890" {
 			t.Error("APIKey was not preserved")
+		}
+	})
+}
+
+// TestReadFileIfExists: a missing file is not an error but reports
+// exists=false; a present file (even an empty one) reports its bytes; any
+// other read failure is an error, never mistaken for "missing" (callers
+// would otherwise overwrite a file they could not read).
+func TestReadFileIfExists(t *testing.T) {
+	dir := t.TempDir()
+
+	t.Run("missing file", func(t *testing.T) {
+		data, exists, err := ReadFileIfExists(filepath.Join(dir, "missing.json"))
+		if err != nil || exists || data != nil {
+			t.Errorf("missing file = (%q, %v, %v), want (nil, false, nil)", data, exists, err)
+		}
+	})
+
+	t.Run("present file", func(t *testing.T) {
+		path := filepath.Join(dir, "present.json")
+		if err := os.WriteFile(path, []byte(`{"a":1}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		data, exists, err := ReadFileIfExists(path)
+		if err != nil || !exists || string(data) != `{"a":1}` {
+			t.Errorf("present file = (%q, %v, %v), want (`{\"a\":1}`, true, nil)", data, exists, err)
+		}
+	})
+
+	t.Run("empty file exists", func(t *testing.T) {
+		path := filepath.Join(dir, "empty.json")
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		data, exists, err := ReadFileIfExists(path)
+		if err != nil || !exists || len(data) != 0 {
+			t.Errorf("empty file = (%q, %v, %v), want (\"\", true, nil)", data, exists, err)
+		}
+	})
+
+	t.Run("directory is an error", func(t *testing.T) {
+		data, exists, err := ReadFileIfExists(dir)
+		if err == nil || exists || data != nil {
+			t.Errorf("directory = (%q, %v, %v), want (nil, false, error)", data, exists, err)
+		}
+	})
+
+	t.Run("parent is a file is an error", func(t *testing.T) {
+		parent := filepath.Join(dir, "plain")
+		if err := os.WriteFile(parent, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists, err := ReadFileIfExists(filepath.Join(parent, "child.json")); err == nil || exists {
+			t.Errorf("path under a regular file = (exists %v, err %v), want (false, error)", exists, err)
+		}
+	})
+
+	t.Run("permission denied is an error", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("file permissions are not enforced here")
+		}
+		path := filepath.Join(dir, "locked.json")
+		if err := os.WriteFile(path, []byte("{}"), 0o000); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists, err := ReadFileIfExists(path); err == nil || exists {
+			t.Errorf("unreadable file = (exists %v, err %v), want (false, error)", exists, err)
 		}
 	})
 }

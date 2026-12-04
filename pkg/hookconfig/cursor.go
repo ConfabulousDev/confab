@@ -22,11 +22,6 @@ const (
 	cursorPreToolUseEvent   = "preToolUse"
 	cursorPostToolUseEvent  = "postToolUse"
 
-	// cursorShellMatcher scopes the tool-use hooks to Cursor's Shell tool
-	// (matcher filters by tool type for preToolUse/postToolUse). The handler
-	// also checks tool_name=="Shell" defensively.
-	cursorShellMatcher = "Shell"
-
 	// cursorProviderFlag is the --provider value Confabulous Code passes to its Cursor
 	// hook subcommands. Kept as a literal here (not imported from pkg/provider)
 	// because pkg/provider imports this package — importing it back would cycle.
@@ -97,8 +92,8 @@ func InstallCursorHooks(hooksPath string) (string, error) {
 	}{
 		{cursorSessionStartEvent, "session-start", ""},
 		{cursorSessionEndEvent, "session-end", ""},
-		{cursorPreToolUseEvent, "pre-tool-use", cursorShellMatcher},
-		{cursorPostToolUseEvent, "post-tool-use", cursorShellMatcher},
+		{cursorPreToolUseEvent, "pre-tool-use", config.ToolNameCursorShell},
+		{cursorPostToolUseEvent, "post-tool-use", config.ToolNameCursorShell},
 	}
 	for _, m := range managed {
 		if err := top.ensureEntry(m.event, confabCursorEntry(binPath, m.subcommand, m.matcher)); err != nil {
@@ -141,12 +136,12 @@ func UninstallCursorHooks(hooksPath string) (string, error) {
 // installed" so `confab setup` re-emits the managed block and transparently
 // upgrades it. A missing or unparseable file reads as not installed.
 func IsCursorHooksInstalled(hooksPath string) (bool, error) {
-	data, err := os.ReadFile(hooksPath)
+	data, exists, err := config.ReadFileIfExists(hooksPath)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
 		return false, fmt.Errorf("failed to read Cursor hooks: %w", err)
+	}
+	if !exists {
+		return false, nil
 	}
 	var f cursorHooksFile
 	if err := json.Unmarshal(data, &f); err != nil {
@@ -200,13 +195,13 @@ func readCursorHooksRaw(hooksPath string) (*cursorHooksRaw, error) {
 		top:   map[string]json.RawMessage{},
 		hooks: map[string][]json.RawMessage{},
 	}
-	data, err := os.ReadFile(hooksPath)
+	data, exists, err := config.ReadFileIfExists(hooksPath)
 	if err != nil {
-		if os.IsNotExist(err) {
-			out.fileMissing = true
-			return out, nil
-		}
 		return nil, fmt.Errorf("failed to read Cursor hooks: %w", err)
+	}
+	if !exists {
+		out.fileMissing = true
+		return out, nil
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		return out, nil
@@ -302,12 +297,12 @@ func writeCursorHooks(hooksPath string, r *cursorHooksRaw) (string, error) {
 // backupCursorHooks copies an existing hooks.json to a timestamped backup
 // before it is rewritten. A missing file is a no-op.
 func backupCursorHooks(hooksPath string) error {
-	data, err := os.ReadFile(hooksPath)
+	data, exists, err := config.ReadFileIfExists(hooksPath)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
 		return fmt.Errorf("failed to read Cursor hooks for backup: %w", err)
+	}
+	if !exists {
+		return nil
 	}
 	_, err = backupFile(hooksPath, data)
 	return err
