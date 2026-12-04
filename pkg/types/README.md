@@ -19,7 +19,7 @@ Union type for all Claude Code hook events. A single struct carries fields for e
 **Hook-specific fields:**
 - `UserPromptSubmit`: `Prompt`
 - `PreToolUse` / `PostToolUse`: `ToolName`, `ToolInput`, `ToolUseID`, `ToolResponse`
-- `SessionStart` / `SessionEnd`: `Reason`
+- `SessionEnd`: `Reason`
 
 ### `ClaudeHookResponse` / `PreToolUseResponse`
 
@@ -39,7 +39,7 @@ Cursor's `preToolUse`/`postToolUse` hook payload + response (65aq), ground-truth
 
 ### `ValidateSessionID(id)`
 
-Validates that a session ID contains only safe characters (alphanumeric, hyphens, underscores) using the `sessionIDPattern` regex. Called by `ReadClaudeHookInput` to reject malformed session IDs before they reach downstream code.
+Validates that a session ID contains only safe characters (alphanumeric, hyphens, underscores) using the `sessionIDPattern` regex. Called by `ReadHookInput` (shared by every provider's hook reader) to reject malformed session IDs before they reach downstream code.
 
 ### `NewJSONLScanner(reader)`
 
@@ -47,19 +47,19 @@ Factory that creates a `bufio.Scanner` with a 10MB buffer (`MaxJSONLLineSize`). 
 
 ## How to Extend
 
-**Adding a field to `ClaudeHookInput`:** Add the field with `json:",omitempty"`. No need to update `ReadClaudeHookInput()` — `json.Unmarshal` handles new fields automatically. If the field requires validation, add it to the validation block in `ReadClaudeHookInput()`.
+**Adding a field to `ClaudeHookInput`:** Add the field with an explicit snake_case tag (`json:"field_name,omitempty"`). No need to update `ReadClaudeHookInput()` — `json.Unmarshal` handles new fields automatically. If the field requires validation, add the check to `ReadClaudeHookInput()`, which today is a thin wrapper over `ReadHookInput`.
 
 **Adding a new shared type:** Add it here only if it's needed by 2+ packages that would otherwise create a circular import. Package-specific types belong in their own package.
 
 ## Invariants
 
 - `ClaudeHookInput.SessionID` is validated as non-empty and safe (alphanumeric, hyphens, underscores only) in `ReadClaudeHookInput()` — all downstream code can assume it's set and safe for use in file paths.
-- `ReadClaudeHookInput()` uses bounded `io.ReadAll` (limited to `MaxJSONLLineSize`) to prevent memory exhaustion from oversized input.
+- `ReadHookInput` (shared by every provider's hook reader) uses bounded `io.ReadAll` (limited to `MaxJSONLLineSize`) to prevent memory exhaustion from oversized input.
 - `MaxJSONLLineSize` (10MB) must accommodate the largest possible transcript line. Changing this affects every JSONL reader in the codebase.
-- `NewJSONLScanner` must be used everywhere JSONL files are read — never create a bare `bufio.Scanner` for transcript files.
+- Use `NewJSONLScanner` (or at least a `MaxJSONLLineSize` max buffer) for transcript JSONL — never a default-sized `bufio.Scanner`. The sync tracker's larger buffer is the documented exception.
 
 ## Dependencies
 
 **Uses:** standard library only
 
-**Used by:** nearly every package (`cmd/`, `pkg/daemon/`, `pkg/git/`, `pkg/provider/`, `pkg/redactor/`, `pkg/sync/`)
+**Used by:** `cmd/`, `pkg/git/`, `pkg/provider/`, `pkg/sync/`

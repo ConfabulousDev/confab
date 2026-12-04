@@ -1,8 +1,10 @@
 # Claude Code Hook Input Examples
 
-These JSON files show the format of hook input that Claude Code sends to confab via stdin. (Codex uses a different format; see `pkg/provider/codex.go`.)
+These JSON files show the format of hook input that Claude Code sends to confab via stdin. (Codex uses a different format; see `CodexHookInput` in `pkg/types/types.go`.)
 
 ## When hooks are triggered
+
+These examples cover the session hooks (confab also installs PreToolUse, PostToolUse and UserPromptSubmit):
 
 - **SessionStart**: When a Claude Code session begins
 - **SessionEnd**: When a session ends (user exits, timeout, etc.)
@@ -28,7 +30,7 @@ confab hook session-start --provider claude-code   # Called on SessionStart (rea
 confab hook session-end --provider claude-code     # Called on SessionEnd (reads JSON from stdin)
 ```
 
-For manual testing of sync commands, you could use:
+For manual testing of sync commands, first set `transcript_path` to the absolute path of a real transcript under `~/.claude/projects/` (the path is validated), then:
 
 ```bash
 cat examples/hook-input/test_hook_input.json | ./confab sync start

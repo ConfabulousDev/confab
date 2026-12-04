@@ -211,7 +211,9 @@ func isGitRepo(cwd string) bool {
 // Security: While exec.Command is safe against shell injection (args are passed
 // directly to the process, not through a shell), callers must only pass trusted,
 // hardcoded arguments. Never pass user-controlled data as arguments without
-// validation. All current callers in this package use hardcoded string literals.
+// validation. Callers use hardcoded literals, except that DetectTrackingRemote
+// embeds a (possibly transcript-sourced) branch name inside the fixed key
+// "branch.<b>.remote", where it cannot act as a flag.
 func gitCommand(cwd string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = cwd

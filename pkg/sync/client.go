@@ -87,8 +87,10 @@ type ChunkMetadata struct {
 	// from the sessionStart hook payload). Cursor JSONL carries no model field,
 	// so this is the only model signal. Set engine-side from daemon config on
 	// transcript chunks; omitted when empty, so other providers send nothing.
-	// NOTE: accepted on the wire but not yet persisted by the backend (pending
-	// a confab-web migration), so it is currently forward-looking/inert.
+	// The backend persists it from Cursor transcript chunks (cursor_session_meta,
+	// first non-empty value wins; confab-web zsr6) and length-validates it for
+	// every provider (over 255 bytes fails the chunk with a 400), which is why
+	// Codex's payload model stays unmapped in ParseSessionHook.
 	Model string `json:"model,omitempty"`
 }
 

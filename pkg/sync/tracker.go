@@ -22,26 +22,26 @@ import (
 // TrackedFile represents a file being synced
 type TrackedFile struct {
 	Path           string    // Full path to the file
-	Name           string    // Base name of the file
-	Type           string    // "transcript" or "agent"
+	Name           string    // Backend file_name: base name, or a forward-slash path for sidechains (e.g. subagents/workflows/<runId>/agent-<id>.jsonl)
+	Type           string    // provider.FileType*: "transcript", "agent" or "workflow_journal"
 	LastSyncedLine int       // Last line number synced to backend (1-based)
 	ByteOffset     int64     // Byte position after LastSyncedLine (for seeking)
 	LastModTime    time.Time // Last modification time (for change detection)
 	LastSize       int64     // Last known size (for change detection)
 
 	// CodexRollout, if non-nil, marks this tracked file as a Codex rollout
-	// for which the engine should emit `codex_rollout` chunk metadata on
-	// the FIRST chunk uploaded for this file. "First chunk" is detected
+	// for which provider.Codex.AnnotateChunk emits `codex_rollout` chunk
+	// metadata on the FIRST chunk uploaded for this file. "First chunk" is detected
 	// via chunk.FirstLine == 1; no separate state field is required.
-	// Roots and descendants both carry this; only the engine's emission
-	// gate (FirstLine==1) determines when it goes on the wire.
+	// Roots and descendants both carry this; only that FirstLine==1 gate in
+	// Codex.AnnotateChunk determines when it goes on the wire.
 	CodexRollout *provider.CodexRolloutMetadata
 }
 
 // Chunk represents a range of lines read from a file with extracted metadata
 type Chunk struct {
-	FileName  string         // Base name of the file
-	FileType  string         // "transcript" or "agent"
+	FileName  string         // Backend file_name (copied from TrackedFile.Name; may be a path)
+	FileType  string         // "transcript", "agent" or "workflow_journal"
 	FirstLine int            // 1-based line number of first line
 	Lines     []string       // The lines (redacted if applicable)
 	NewOffset int64          // Byte offset after reading these lines

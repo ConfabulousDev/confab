@@ -40,10 +40,11 @@ journal's free-text `result`).
 
 **Capability gate.** Because the CLI may be newer than a self-hosted backend,
 uploads are gated on the backend advertising support. The engine probes
-`GET /api/v1/capabilities` (body **is** `{"workflow_files":bool,"workflow_journal":bool}`,
-no wrapper) **lazily** — only when the provider actually finds a workflow run
+`GET /api/v1/capabilities` (body **is** a flat object of boolean flags —
+`workflow_files`, `workflow_journal`, `opencode_subagents`, `session_list` —
+no wrapper; absent keys decode as false) **lazily** — only when the provider actually finds a workflow run
 dir, so non-workflow sessions never probe. `resolveCaps` caches only
-**definitive** answers: a `404` (old backend → both false) or a clean `200`
+**definitive** answers: a `404` (old backend → every flag false) or a clean `200`
 (parsed flags). A transient failure (network / timeout / 5xx / malformed body)
 is **not** cached, so the next cycle re-probes. `workflowFileTypeAllowed`
 gates **per flag**: `agent` files require `workflow_files`, the journal
@@ -71,7 +72,7 @@ Fields: `type` (`"started"` | `"result"`), `key` (dedup key), `agentId`
 value). Observed line types are `started`/`result`; treat the set as open.
 
 ### Client (API)
-Thin wrapper around `pkg/http.Client` that marshals/unmarshals request types for the sync API endpoints: `/api/v1/sync/init`, `/api/v1/sync/chunk`, `/api/v1/sync/event`, and session-specific endpoints for summaries and GitHub links.
+Thin wrapper around `pkg/http.Client` that marshals/unmarshals request types for the sync API endpoints: `/api/v1/sync/init`, `/api/v1/sync/chunk`, `/api/v1/sync/event`, `/api/v1/capabilities`, and session-specific endpoints for summaries and GitHub links.
 
 ### FileTracker (file I/O + state)
 Manages the mapping between files on disk and their sync state. `ReadChunk()` seeks to the last known byte offset, reads new **complete** (newline-terminated) lines up to the chunk size limit, applies redaction, and extracts agent IDs. It also returns the file's stat, taken on the open handle before scanning; when it finds no new lines the engine records that stat with `MarkUnchanged()`, so `HasFileChanged()` stays false until the file changes (kata m5zd). `DiscoverNewFiles()` finds new agent files both from collected agent IDs and by scanning the subagents directory.
@@ -91,12 +92,15 @@ SyncAll() loop:
     ├── stat the open file (before scanning)
     ├── seek to ByteOffset
     ├── read complete lines until maxBytes (hold back an unterminated tail)
-    ├── extract agent IDs (pre-redaction)
-    ├── extract metadata (pre-redaction)
+    ├── extract agent IDs + git_info (pre-redaction)
     ├── apply redaction
     └── return Chunk + stat
        │
        ├── chunk == nil ──> MarkUnchanged (record stat) → next file
+       ▼
+  provider.AnnotateChunk (summary / first_user_message / codex_rollout /
+    latest_message_at, from the redacted lines) + stamp model
+       │
        ▼
   UploadChunk (redacted lines + redacted metadata)
        │
@@ -114,7 +118,7 @@ SyncAll() loop:
 
 **Adding a new API endpoint:** Add request/response types in `client.go`, add a method on `Client`, call it from the engine or command layer.
 
-**Adding new metadata extraction:** Modify the appropriate provider's `AnnotateChunk` in `pkg/provider/{claude,codex,opencode,cursor}.go`. Metadata is extracted from **raw lines before redaction**, then the extracted values are redacted via the closure passed to `AnnotateChunk` before being attached to the chunk via the `ChunkView` setters.
+**Adding new metadata extraction:** Modify the appropriate provider's `AnnotateChunk` in `pkg/provider/{claude,codex,opencode,cursor}.go`. Metadata is extracted from the chunk's lines, which `ReadChunk` has already redacted; the extracted values then go through the `redact` closure passed to `AnnotateChunk` before being attached to the chunk via the `ChunkView` setters.
 
 **Tracking a new file type:** Add discovery logic in `DiscoverNewFiles()` (for content-driven discovery), the provider's `DiscoverDescendants` (for external-state discovery), or `DiscoverWorkflowFiles` (for directory-scanned, capability-gated workflow files). Set the file type in `TrackedFile.Type`. The rest of the pipeline (read, chunk, upload) is file-type agnostic.
 
@@ -131,14 +135,14 @@ SyncAll() loop:
 - **After upload failure, state must be refreshed from backend** (`refreshStateFromBackend`). This handles the case where the server received and stored data but the client timed out before receiving the response. Without refresh, the client would re-upload duplicate lines. `FileTracker.InitFromBackendState` is the shared path for initial and refreshed backend file state. A refresh updates tracked entries **in place** (`LastSyncedLine` = backend, `ByteOffset` = 0; `Path`/`Type`/`CodexRollout` and the `*TrackedFile` pointer are kept), so a refresh mid-`SyncAll` doesn't orphan the pointers the BFS loop still holds.
 - **Agent discovery uses BFS with cycle detection.** The `knownAgentIDs` set prevents infinite loops when agents reference each other. Max 10 BFS iterations as a safety bound.
 - **Redaction must happen in `ReadChunk()` before lines leave the tracker.** Never upload unredacted content. The same call site covers Claude transcripts, Claude agent files, and Codex rollouts; `redactor.RedactJSONLine` is JSON-shape-agnostic, so no per-provider branching is needed.
-- **Metadata is extracted before redaction, then redacted.** Summaries and first user messages need the original text for meaningful extraction, but must be redacted before upload.
+- **Provider metadata is extracted from already-redacted lines, then redacted again.** `AnnotateChunk` reads the chunk's lines (redacted in `ReadChunk`) and passes summary / first-user-message through the `redact` closure. Only agent IDs and `git_info` are taken from raw lines, inside `ReadChunk`.
 - **Byte offsets must be maintained accurately.** `ReadChunk` returns `NewOffset` which is the exact byte position after the last line read, counted from the bytes consumed (including `\n` or `\r\n`). `UpdateAfterSync` stores this for the next read. Incorrect offsets cause duplicate or missing lines.
 - **Only complete lines are uploaded (kata m5zd).** `ReadChunk` reads only newline-terminated lines; an unterminated final line (a write in progress, or a crash-truncated line) is neither counted nor uploaded, including on the final sync and `confab save`. Offsets advance only over complete lines and only via `UpdateAfterSync`.
 - **A no-new-lines read records the pre-scan stat via `MarkUnchanged`.** It sets only `LastModTime`/`LastSize`, never `LastSyncedLine`/`ByteOffset`, so a file shorter than the backend's position keeps re-counting from the start when it next changes. The stat must be taken before the scan: one taken after could record growth that was never read.
 - **Init never invents local paths; discovery is the sole path authority (kata 38mv).** The backend stores only `file_name` + `last_synced_line`, so `InitFromBackendState` records positions and creates no entry for any non-transcript file. A file is tracked only once its provider's discovery finds it on disk (Claude `agent-*` via the `DiscoverNewFiles` dir scan; workflow, Cursor, OpenCode and Codex at the top of `SyncAll`), and registration seeds its position from the backend's — the backend rejects any chunk whose `first_line` isn't `last_synced_line + 1`, so a rediscovered file must never restart at line 0. A backend file no discovery finds (deleted, moved, Codex state DB missing, capability probe still pending) is listed by `UnmatchedBackendFiles` and skipped without an error; it syncs again once discovery finds it. Guessing a Claude-layout path here is what broke Codex children after a restart (GitHub #102).
 - **Directory scan in `DiscoverNewFiles` catches agents from already-synced lines.** After a daemon restart, agent IDs from previously-synced lines are lost from memory. The directory scan recovers them.
 - **`codex_rollout` metadata rides on first chunks only.** `provider.Codex.AnnotateChunk` attaches `ChunkMetadata.CodexRollout` whenever `c.FirstLine() == 1` and the tracked file carries a `CodexRollout`. On retry after a failed upload, `FirstLine` remains 1 so the metadata is automatically resent — the backend upsert is idempotent. `refreshStateFromBackend` updates tracked entries in place, so `TrackedFile.CodexRollout` survives and retries don't lose the payload.
-- **Cursor session metadata (spm9).** Cursor's transcript lines carry no per-line timestamp, so the backend opts Cursor out of timestamp extraction and feeds `session.last_message_at` solely from `ChunkMetadata.LatestMessageAt`, which `provider.Cursor.AnnotateChunk` sets from the transcript file mtime on transcript chunks. The session's `model` (Cursor's only model signal, sourced from the `sessionStart` hook) is session-constant, so it is plumbed via `EngineConfig.Model` → `Engine.model` and stamped onto transcript chunks engine-side (generic + `omitempty`: providers whose model is empty send nothing, so no provider branch lives in the engine). `model` is accepted on the wire but not yet persisted by the backend (forward-looking, pending a confab-web migration).
+- **Cursor session metadata (spm9).** Cursor's transcript lines carry no per-line timestamp, so the backend opts Cursor out of timestamp extraction and feeds `session.last_message_at` solely from `ChunkMetadata.LatestMessageAt`, which `provider.Cursor.AnnotateChunk` sets from the transcript file mtime on transcript chunks. The session's `model` (Cursor's only model signal, sourced from the `sessionStart` hook) is session-constant, so it is plumbed via `EngineConfig.Model` → `Engine.model` and stamped onto transcript chunks engine-side (generic + `omitempty`: providers whose model is empty send nothing, so no provider branch lives in the engine). The backend persists `model` from Cursor transcript chunks into its `cursor_session_meta` sidecar (first non-empty value wins; confab-web zsr6).
 - **The engine has no provider-name branches.** `TestEngine_NoProviderNameLiterals` in `engine_dispatch_test.go` scans `engine.go` for `NameCodex` / `NameClaudeCode` literals and fails CI if either appears. New provider-specific behavior must live in `pkg/provider`, not the engine.
 - **Workflow uploads are capability-gated, and gating is per-flag.** Never send `workflow_journal` files or path-encoded agent names to a backend that didn't advertise the matching flag — an older backend would silently mis-store them. The `allow` predicate is the single gate; the provider classifies, the engine decides.
 - **Backend capability is assumed stable for a backend.** CF-532 ships both flags permanently, so the engine caches a definitive answer for its lifetime and does not handle a mid-life downgrade (a daemon restart re-probes a fresh engine). Only transient probe failures re-probe within a session.
@@ -170,4 +174,4 @@ go test ./pkg/sync/...
 
 **Uses:** `pkg/config`, `pkg/git`, `pkg/http`, `pkg/logger`, `pkg/provider`, `pkg/redactor`, `pkg/types`
 
-**Used by:** `pkg/daemon/` (sync loop), `cmd/` (save command, post-tool-use linking)
+**Used by:** `pkg/daemon/` (sync loop), `cmd/` (save command, post-tool-use linking, `confab list` capability probe)

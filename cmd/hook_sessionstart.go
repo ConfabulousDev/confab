@@ -26,8 +26,8 @@ var hookSessionStartCmd = &cobra.Command{
 	Short: "Handle SessionStart hook events",
 	Long: `Handle SessionStart hook events.
 
-This command is called by the SessionStart hook configured in each
-provider's settings file. It starts a background sync daemon that
+This command is called by each provider's SessionStart hook (or the
+OpenCode plugin). It starts a background sync daemon that
 uploads session transcripts incrementally.
 
 When called from a hook, it reads session info from stdin and spawns a

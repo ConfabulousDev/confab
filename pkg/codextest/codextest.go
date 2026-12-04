@@ -1,7 +1,8 @@
 // Package codextest provides a reusable Codex SQLite + rollout-files
 // fixture builder for tests across the codebase (pkg/provider, pkg/sync,
 // pkg/daemon, cmd). It writes a minimal version of Codex's state schema
-// (just the columns `threads` + `thread_spawn_edges` that the CLI queries)
+// (just the `threads` and `thread_spawn_edges` tables, with only the columns
+// the CLI queries)
 // to a fresh tmp directory, exposes builder methods for adding root and
 // subagent rollouts, and points the CLI's Codex-state lookups at the
 // fixture via CONFAB_CODEX_DIR.

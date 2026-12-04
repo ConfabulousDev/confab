@@ -48,7 +48,7 @@ func skipHookWhenSyncDisabled(stdin io.Reader) bool {
 
 // gateOnSyncDisabled wraps a hook handler's RunE with the sync_disabled
 // gate. The daemon itself also runs as `hook session-start` (hidden
-// --daemon-data flag); that path is not gated here because the daemon checks
+// --bg-daemon flag); that path is not gated here because the daemon checks
 // the flag on its own after saving its state file (the race-free ordering in
 // pkg/daemon). `sync start` / `sync stop` call these RunE fields directly, so
 // they are gated too.

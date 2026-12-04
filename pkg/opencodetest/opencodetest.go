@@ -16,8 +16,9 @@
 //     those live only in row columns. The reader's job is to inject them.
 //     The Add* helpers below preserve that property so the reader's
 //     injection path is what the tests actually exercise.
-//   - time_created is set to 0 across all fixture rows. The reader's
-//     ORDER BY (time_created, m.id, p.id) clause falls through to id
+//   - time_created is 0 on every message and part row (AddSessionAt can set
+//     a session's). The reader's ORDER BY (time_created, m.id, p.id) clause
+//     falls through to id
 //     ordering when time_created is constant, matching real production
 //     semantics (where ULIDs and time_created are co-monotonic) and
 //     keeping fixture rows order-independent of insertion order.

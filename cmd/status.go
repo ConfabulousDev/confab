@@ -12,7 +12,7 @@ import (
 
 var statusCmd = &cobra.Command{
 	Use:   "status",
-	Short: "Show confab status",
+	Short: "Show Confabulous Code status",
 	Long:  `Displays backend authentication and per-provider hook/skill state for every supported provider.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		defer NotifyIfUpdateAvailable()

@@ -13,7 +13,7 @@ var hooksProviderName string
 var hooksCmd = &cobra.Command{
 	Use:   "hooks",
 	Short: "Manage Confabulous Code hooks for a provider",
-	Long:  `Add or remove Confabulous Code hooks from the selected provider's settings file.`,
+	Long:  `Add or remove Confabulous Code hooks (or the OpenCode plugin) for detected providers, or for the one named by --provider.`,
 }
 
 var hooksAddCmd = &cobra.Command{
@@ -27,8 +27,12 @@ UserPromptSubmit hooks are installed in ~/.claude/settings.json.
 For Codex: SessionStart, PreToolUse, and PostToolUse hooks are installed
 in ~/.codex/config.toml. Shutdown stays parent-PID driven.
 
-For Cursor: sessionStart and sessionEnd hooks are installed in
-~/.cursor/hooks.json (no commit/PR linking).`,
+For Cursor: sessionStart, sessionEnd, preToolUse and postToolUse hooks are
+installed in ~/.cursor/hooks.json (commit/PR linking rewrites the shell
+command in place).
+
+For OpenCode: a TS plugin is installed in ~/.config/opencode/plugins/
+(session lifecycle only; no commit/PR linking).`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		logger.Info("Running hooks add command")
 		targets, err := hooksAddTargets()

@@ -82,8 +82,11 @@ mention of '# confab-linked' in prose from being misread as certification.
 
 For all other tool calls, exits silently (code 0) to allow normal flow.
 
-This command is typically invoked by the provider runtime (Claude Code or
-Codex), not directly by users. Provider is selected via --provider.`,
+For Cursor, the matching command is rewritten in place via updated_input
+instead; other calls get {"permission":"allow"}.
+
+This command is typically invoked by the provider runtime (Claude Code,
+Codex or Cursor), not directly by users. Provider is selected via --provider.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return handlePreToolUse(os.Stdin, os.Stdout)
 	},

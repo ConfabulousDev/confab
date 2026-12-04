@@ -15,7 +15,7 @@ client := http.NewClient(cfg, timeout)
 err := client.Post("/api/v1/sync/chunk", reqBody, &respBody)
 ```
 
-- **`NewClient(cfg, timeout)`** — Creates client with zstd encoder and timeout, on `net/http`'s shared `DefaultTransport`. Callers pass `DefaultTimeout` (30s) for API calls.
+- **`NewClient(cfg, timeout)`** — Creates client with zstd encoder and timeout, on `net/http`'s shared `DefaultTransport`. Callers pass `DefaultTimeout` (30s) for API calls (`confab login` key validation uses 5s).
 - **`Get` / `Post` / `Patch`** — JSON calls through the unexported `doJSON`: marshals JSON, optionally compresses, sends the request, handles retries/errors, unmarshals the response.
 - **`GetRawToWriter(path, w)`** — Streaming GET that writes the raw response body to `w`. Used by `confab session download` for large transcript files. Body is streamed (never buffered) and capped at `maxStreamSize` (1GiB): a body over the cap is an error, never a silent truncation (kata wvn0). On any error the destination may be left partially populated, so callers should treat the output as incomplete on error.
 - **`SetUserAgent(ua)`** — Package-level function, must be called once at startup (from `main.go`).
@@ -37,7 +37,7 @@ Callers use `errors.Is(err, http.ErrUnauthorized)` to handle specific cases.
 
 **Zstd over gzip.** Better compression ratio for JSON payloads, which matters for large transcript chunks. The 1KB compression threshold (`compressionThreshold`) avoids compressing tiny payloads where overhead exceeds savings.
 
-**Retry only on 429.** Rate limiting is transient and retryable. Other errors (400, 500) are not retried — they indicate bugs or server issues that won't resolve by waiting. Retries use exponential backoff (1s initial, 2x multiplier, 60s max) and respect `Retry-After` headers (capped at `maxRetryAfterSeconds` = 3600s).
+**Retry only on 429.** Rate limiting is transient and retryable. Other errors (400, 500) are not retried — they indicate bugs or server issues that won't resolve by waiting. Retries use exponential backoff (1s initial, 2x multiplier, 60s max) and respect integer `Retry-After` headers of 1..`maxRetryAfterSeconds` (3600s); larger or unparseable values fall back to the backoff.
 
 **Bounded response reading.** Response bodies are read with `io.LimitReader` capped at `maxResponseSize` (32MB) to prevent memory exhaustion from malicious or malformed responses. `GetRawToWriter` streams instead of buffering, so it uses the larger `maxStreamSize` (1GiB) and errors, rather than truncating, past it. Error messages include response body truncated to 256 bytes via `truncateBody()` to avoid log flooding.
 
@@ -63,7 +63,7 @@ The TLS 1.2 floor comes from Go's client default: with `MinVersion` unset, `cryp
 - Payloads must never be logged (privacy).
 - Retry logic must only apply to 429 responses.
 - Response bodies must always be read with a size limit (`maxResponseSize`, or `maxStreamSize` for streams) — never use unbounded `io.ReadAll` on HTTP responses. Hitting a limit must surface as an error where the caller would otherwise accept truncated data.
-- `Retry-After` values must be capped (`maxRetryAfterSeconds`) — a malicious server must not be able to make the client sleep indefinitely.
+- `Retry-After` values above `maxRetryAfterSeconds` must be ignored — a malicious server must not be able to make the client sleep indefinitely.
 
 ## Testing
 
@@ -77,4 +77,4 @@ Tests use `httptest.NewServer` to verify compression thresholds, error handling,
 
 **Uses:** `github.com/klauspost/compress/zstd`, `pkg/config` (UploadConfig for backend URL/API key), `pkg/logger`
 
-**Used by:** `pkg/sync/` (via `Client`), `pkg/daemon/` (`ErrUnauthorized` handling), `cmd/` (login, status validation)
+**Used by:** `pkg/sync/` (via `Client`), `pkg/daemon/` (`ErrUnauthorized`/`ErrSessionNotFound` handling), `cmd/` (login, status validation), root `main.go` (`SetUserAgent`)

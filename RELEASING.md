@@ -20,6 +20,8 @@
    - `confab_<version>_linux_amd64.tar.gz` - Linux x86_64
    - `confab_<version>_linux_arm64.tar.gz` - Linux ARM64
 
+   `<version>` is the tag without the leading `v`. A `checksums.txt` (SHA-256) is uploaded alongside.
+
    The CLI auto-update mechanism fetches the latest release from GitHub.
 
 ## Version Format
@@ -33,3 +35,4 @@
 - The SessionStart hook auto-updates and re-execs if a new version is available
 - User-facing commands (`list`, `save`, `status`, `retro`, `session ...`) show an update notice but don't auto-install
 - Checks are rate-limited to once per hour per machine
+- `confab autoupdate disable` (`auto_update: false`) turns off both the auto-install and the notice; dev builds never check
