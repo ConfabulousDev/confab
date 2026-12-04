@@ -86,6 +86,9 @@ func TestReadCursorToolUseHookInput_InvalidJSON(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for invalid JSON")
 	}
+	if !strings.HasPrefix(err.Error(), "failed to parse cursor tool-use hook input: ") {
+		t.Errorf("error = %q, want it to name the cursor tool-use hook input", err)
+	}
 }
 
 // TestCursorToolOutput_NonZeroExit confirms a failed command's exit code is
