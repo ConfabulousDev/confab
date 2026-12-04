@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/ConfabulousDev/confab/pkg/provider"
 )
@@ -73,6 +74,37 @@ func TestRootLongListsEveryProvider(t *testing.T) {
 		if !strings.Contains(long, display) {
 			t.Errorf("rootCmd.Long does not mention supported provider %q (%s): %q", display, name, rootCmd.Long)
 		}
+	}
+}
+
+// TestProviderFlagHelpListsRegistryNames pins that every --provider flag's
+// help text lists the providers from the registry (kata 87cd), so a new
+// provider shows up in every command's help, in one order.
+func TestProviderFlagHelpListsRegistryNames(t *testing.T) {
+	want := provider.NamesHelp()
+	found := 0
+	for _, c := range allCommands(rootCmd) {
+		for _, fs := range []*pflag.FlagSet{c.LocalNonPersistentFlags(), c.PersistentFlags()} {
+			f := fs.Lookup("provider")
+			if f == nil {
+				continue
+			}
+			found++
+			if !strings.Contains(f.Usage, want) {
+				t.Errorf("%q --provider help does not list %q: %q", c.CommandPath(), want, f.Usage)
+			}
+		}
+	}
+	if found < 6 {
+		t.Errorf("found %d --provider flags, want at least 6 (hook, hooks, list, save, setup, skills)", found)
+	}
+}
+
+// TestSetupLongListsRegistryNames pins that setup's help names the
+// auto-detected providers from the registry, not a hand-kept short list.
+func TestSetupLongListsRegistryNames(t *testing.T) {
+	if !strings.Contains(setupCmd.Long, provider.NamesHelp()) {
+		t.Errorf("setup Long does not list %q: %q", provider.NamesHelp(), setupCmd.Long)
 	}
 }
 

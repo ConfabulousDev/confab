@@ -301,6 +301,20 @@ func TestJoinSessions_TwoBackendMatchesStayIndependent(t *testing.T) {
 	}
 }
 
+// TestLocalIDWidthsCoverEveryProvider pins that every registered provider has
+// a LOCAL ID width (kata 87cd D3), so a new provider can't silently fall back
+// to the default width and print ambiguous prefixes.
+func TestLocalIDWidthsCoverEveryProvider(t *testing.T) {
+	for _, name := range provider.OrderedNames() {
+		if _, ok := localIDWidths[name]; !ok {
+			t.Errorf("provider %q has no entry in localIDWidths", name)
+		}
+	}
+	if len(localIDWidths) != len(provider.OrderedNames()) {
+		t.Errorf("localIDWidths has %d entries for %d providers; remove stale entries", len(localIDWidths), len(provider.OrderedNames()))
+	}
+}
+
 // TestShortSessionID pins list's LOCAL ID width per provider (claude-code 8,
 // cursor 8, codex 12, opencode 20); a shorter ID is shown whole and carries
 // no truncation marker, so it can be pasted into 'confab save'.

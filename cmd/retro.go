@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	confabhttp "github.com/ConfabulousDev/confab/pkg/http"
+	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/spf13/cobra"
 )
 
@@ -51,7 +52,7 @@ Examples:
 
 func init() {
 	retroCmd.Flags().StringVar(&retroOutputDir, "output-dir", "", "Write the files to this directory (default: a new temporary directory)")
-	retroCmd.Flags().StringVar(&retroProviderName, "provider", "", "Target the backend bound to this provider (default: top-level backend)")
+	retroCmd.Flags().StringVar(&retroProviderName, "provider", "", "Target the backend bound to this provider ("+provider.NamesHelp()+"); default: top-level backend")
 	retroCmd.Flags().StringVar(&retroConfigDir, "config-dir", "", "Target the backend bound to this provider's config dir (requires --provider)")
 	rootCmd.AddCommand(retroCmd)
 }

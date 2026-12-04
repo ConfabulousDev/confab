@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ConfabulousDev/confab/pkg/config"
@@ -334,11 +336,33 @@ type Provider interface {
 	OnAlreadyRunning(externalID string)
 }
 
-var registry = map[string]Provider{
-	NameClaudeCode: ClaudeCode{},
-	NameCodex:      Codex{},
-	NameOpencode:   Opencode{},
-	NameCursor:     Cursor{},
+// registry lists every supported provider, in the canonical order that
+// detection, status, setup, remove, uninstall and help text follow. It is the
+// one place a provider is registered (kata 87cd): Get, All, OrderedNames and
+// NamesHelp all derive from it.
+var registry = []Provider{ClaudeCode{}, Codex{}, Opencode{}, Cursor{}}
+
+// All returns every registered provider in registry order. Returns a fresh
+// copy each call.
+func All() []Provider {
+	return slices.Clone(registry)
+}
+
+// OrderedNames returns the canonical provider names in registry order.
+// Returns a fresh copy each call.
+func OrderedNames() []string {
+	names := make([]string, len(registry))
+	for i, p := range registry {
+		names[i] = p.Name()
+	}
+	return names
+}
+
+// NamesHelp renders the provider names for help and error text, in registry
+// order: "claude-code, codex, opencode, or cursor".
+func NamesHelp() string {
+	names := OrderedNames()
+	return strings.Join(names[:len(names)-1], ", ") + ", or " + names[len(names)-1]
 }
 
 // Get returns the registered Provider for name. An empty name is an explicit
@@ -347,12 +371,12 @@ func Get(name string) (Provider, error) {
 	if name == "" {
 		return nil, ErrNoProvider
 	}
-	p, ok := registry[name]
-	if !ok {
-		return nil, fmt.Errorf("unsupported provider %q (expected %q, %q, %q, or %q)",
-			name, NameClaudeCode, NameCodex, NameOpencode, NameCursor)
+	for _, p := range registry {
+		if p.Name() == name {
+			return p, nil
+		}
 	}
-	return p, nil
+	return nil, fmt.Errorf("unsupported provider %q (expected one of: %s)", name, NamesHelp())
 }
 
 // BindingFor resolves the backend binding for (provider name, configDir). It is

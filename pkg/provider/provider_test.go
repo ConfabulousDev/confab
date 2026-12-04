@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// See bottom of file for compile-time Provider interface checks.
-
 func TestGet(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -100,18 +98,6 @@ func TestEmptyNameYieldsErrNoProvider(t *testing.T) {
 		t.Fatalf("NormalizeName(\"\"): name = %q, want empty", name)
 	}
 }
-
-// Package-level compile-time interface satisfaction checks. These
-// ensure each Provider implementation continues to satisfy the
-// interface; the Go compiler enforces the assertion at build time.
-// They are intentionally NOT wrapped in a test function — the previous
-// TestProviderInterfaceSatisfaction had an empty body and gave the
-// false impression of runtime verification.
-var (
-	_ Provider = ClaudeCode{}
-	_ Provider = Codex{}
-	_ Provider = Opencode{}
-)
 
 // TestSupportsCommitLinking pins the contract that both currently-shipped
 // providers advertise GitHub-link support. Adding a new provider that

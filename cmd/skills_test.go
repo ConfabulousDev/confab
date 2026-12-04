@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,19 +41,8 @@ func TestSkillsRemoveTargetsIncludesOpencode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("skillsRemoveTargets: %v", err)
 	}
-	got := make(map[string]bool)
-	for _, p := range targets {
-		got[p.Name()] = true
-	}
-	for _, want := range []string{
-		provider.NameClaudeCode,
-		provider.NameCodex,
-		provider.NameCursor,
-		provider.NameOpencode,
-	} {
-		if !got[want] {
-			t.Errorf("skillsRemoveTargets missing %q; got %v", want, got)
-		}
+	if got, want := providerNames(targets), provider.OrderedNames(); !slices.Equal(got, want) {
+		t.Errorf("skillsRemoveTargets = %v, want every provider in registry order %v", got, want)
 	}
 }
 

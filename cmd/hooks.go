@@ -112,22 +112,18 @@ func detectedOrNamedProviders(providerName string) ([]provider.Provider, error) 
 
 // allOrNamedProviders resolves the target list for `remove` subcommands
 // (hooks/skills). With an explicit providerName it scopes to that one;
-// otherwise it returns every provider regardless of current detection, so a
-// leftover hook/skill (or OpenCode plugin) in any provider is cleaned up.
+// otherwise it returns every provider in registry order regardless of current
+// detection, so a leftover hook/skill (or OpenCode plugin) in any provider is
+// cleaned up.
 func allOrNamedProviders(providerName string) ([]provider.Provider, error) {
 	if providerName != "" {
 		return providersByName([]string{providerName})
 	}
-	return providersByName([]string{
-		provider.NameClaudeCode,
-		provider.NameCodex,
-		provider.NameCursor,
-		provider.NameOpencode,
-	})
+	return provider.All(), nil
 }
 
 func init() {
-	hooksCmd.PersistentFlags().StringVar(&hooksProviderName, "provider", "", "Provider to manage hooks for (claude-code, codex, opencode, or cursor); defaults to detected providers for add and all providers for remove")
+	hooksCmd.PersistentFlags().StringVar(&hooksProviderName, "provider", "", "Provider to manage hooks for ("+provider.NamesHelp()+"); defaults to detected providers for add and all providers for remove")
 	rootCmd.AddCommand(hooksCmd)
 	hooksCmd.AddCommand(hooksAddCmd)
 	hooksCmd.AddCommand(hooksRemoveCmd)
