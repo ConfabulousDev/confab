@@ -92,10 +92,11 @@ func redactJSONLStream(r *redactor.Redactor, in io.Reader, out io.Writer) error 
 // splitLineEnding splits line into its content and its "\r\n", "\n" or empty
 // ending.
 func splitLineEnding(line string) (body, ending string) {
-	for _, e := range []string{"\r\n", "\n"} {
-		if strings.HasSuffix(line, e) {
-			return strings.TrimSuffix(line, e), e
-		}
+	if body, ok := strings.CutSuffix(line, "\r\n"); ok {
+		return body, "\r\n"
+	}
+	if body, ok := strings.CutSuffix(line, "\n"); ok {
+		return body, "\n"
 	}
 	return line, ""
 }

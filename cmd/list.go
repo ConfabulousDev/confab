@@ -387,7 +387,7 @@ func truncateCell(s string, maxLen int) string {
 		}
 		return r
 	}, s)
-	s = strings.Join(strings.Fields(s), " ")
+	s = oneLine(s)
 	runes := []rune(s)
 	if len(runes) <= maxLen {
 		return s
