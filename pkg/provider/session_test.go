@@ -1,10 +1,13 @@
 package provider
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -157,5 +160,234 @@ func TestTruncateUTF8_ParityAcrossProviders(t *testing.T) {
 	// Codex trims whitespace first, so compare trimmed.
 	if codexResult != TruncateUTF8(longInput, limit) {
 		t.Errorf("Codex truncation diverged from direct call:\n  Codex:  %q\n  Direct: %q", codexResult, TruncateUTF8(longInput, limit))
+	}
+}
+
+// captureStderr runs fn with os.Stderr redirected and returns what it wrote.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	defer func() { os.Stderr = orig }()
+	done := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- string(b)
+	}()
+	fn()
+	w.Close()
+	return <-done
+}
+
+// acceptJSONL is a minimal idOf for walkSessionFiles tests: every non-dir
+// *.jsonl file, keyed by its stem.
+func acceptJSONL(path string, d os.DirEntry) (string, bool) {
+	if d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
+		return "", false
+	}
+	return strings.TrimSuffix(d.Name(), ".jsonl"), true
+}
+
+func TestWalkSessionFilesMissingRootReturnsNilWithoutWarning(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "projects")
+	var got []sessionFile
+	stderr := captureStderr(t, func() {
+		got = walkSessionFiles(root, "search", acceptJSONL)
+	})
+	if got != nil {
+		t.Errorf("walkSessionFiles(missing root) = %v, want nil", got)
+	}
+	if stderr != "" {
+		t.Errorf("walkSessionFiles(missing root) wrote to stderr: %q", stderr)
+	}
+}
+
+func TestWalkSessionFilesReturnsOnlyAcceptedFilesInLexicalOrder(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"b/two.jsonl", "a/one.jsonl", "a/notes.txt", "c.jsonl/inner.json"} {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+		if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+	}
+
+	got := walkSessionFiles(root, "scan", acceptJSONL)
+	var ids, paths []string
+	for _, f := range got {
+		ids = append(ids, f.id)
+		paths = append(paths, f.path)
+	}
+	wantIDs := []string{"one", "two"}
+	wantPaths := []string{filepath.Join(root, "a", "one.jsonl"), filepath.Join(root, "b", "two.jsonl")}
+	if strings.Join(ids, ",") != strings.Join(wantIDs, ",") {
+		t.Errorf("ids = %v, want %v", ids, wantIDs)
+	}
+	if strings.Join(paths, ",") != strings.Join(wantPaths, ",") {
+		t.Errorf("paths = %v, want %v", paths, wantPaths)
+	}
+}
+
+func TestWalkSessionFilesReportsUnreadableSubdirOnce(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	root := t.TempDir()
+	locked := filepath.Join(root, "locked")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "ok.jsonl"), []byte("{}"), 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatalf("Chmod: %v", err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+
+	var got []sessionFile
+	stderr := captureStderr(t, func() {
+		got = walkSessionFiles(root, "scan", acceptJSONL)
+	})
+	if len(got) != 1 || got[0].id != "ok" {
+		t.Errorf("walkSessionFiles = %v, want only the readable ok.jsonl", got)
+	}
+	if n := strings.Count(stderr, "Could not access"); n != 1 {
+		t.Errorf("stderr reports %d warnings, want 1: %q", n, stderr)
+	}
+	if !strings.Contains(stderr, "during scan") || !strings.Contains(stderr, locked) {
+		t.Errorf("stderr = %q, want a scan warning naming %s", stderr, locked)
+	}
+}
+
+func TestUniqueMatch(t *testing.T) {
+	t.Run("single match is returned", func(t *testing.T) {
+		got, err := uniqueMatch("ab", []string{"abc"})
+		if err != nil || got != "abc" {
+			t.Errorf("uniqueMatch = (%q, %v), want (\"abc\", nil)", got, err)
+		}
+	})
+	t.Run("no match is session not found with quoted id", func(t *testing.T) {
+		_, err := uniqueMatch[string]("ab", nil)
+		if err == nil || err.Error() != `session not found: "ab"` {
+			t.Errorf("uniqueMatch error = %v, want session not found: \"ab\"", err)
+		}
+	})
+	t.Run("many matches is ambiguous with quoted id and count", func(t *testing.T) {
+		_, err := uniqueMatch("a", []string{"ab", "ac"})
+		if err == nil || err.Error() != `ambiguous session ID "a" matches 2 sessions` {
+			t.Errorf("uniqueMatch error = %v, want ambiguous session ID \"a\" matches 2 sessions", err)
+		}
+	})
+	t.Run("id containing a quote is escaped", func(t *testing.T) {
+		_, err := uniqueMatch[string](`a"b`, nil)
+		if err == nil || err.Error() != `session not found: "a\"b"` {
+			t.Errorf("uniqueMatch error = %v, want the quote escaped", err)
+		}
+	})
+}
+
+func TestHeadMetadataMissingFileYieldsEmptyMetadata(t *testing.T) {
+	got := headMetadata(filepath.Join(t.TempDir(), "absent.jsonl"), func(lines []string) SessionMetadata {
+		return SessionMetadata{FirstUserMessage: strings.Join(lines, "|")}
+	})
+	if got.FirstUserMessage != "" {
+		t.Errorf("headMetadata(missing) = %+v, want empty", got)
+	}
+}
+
+// findWithin runs find in a goroutine and fails the test if it hasn't
+// returned within 5s (a FindSessionByID that opens a FIFO blocks forever).
+func findWithin(t *testing.T, find func() (string, string, error)) (string, string, error) {
+	t.Helper()
+	type result struct {
+		id, path string
+		err      error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		id, path, err := find()
+		ch <- result{id, path, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.id, r.path, r.err
+	case <-time.After(5 * time.Second):
+		t.Fatal("FindSessionByID blocked: it opened the transcript instead of matching on the filename")
+		return "", "", nil
+	}
+}
+
+// mkfifo creates a named pipe at path. Opening it for reading blocks until a
+// writer appears, so a lookup that reads transcript content hangs on it.
+func mkfifo(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := syscall.Mkfifo(path, 0o644); err != nil {
+		t.Fatalf("Mkfifo: %v", err)
+	}
+}
+
+func TestFindSessionByIDMissingProjectsDirIsQuietNotFound(t *testing.T) {
+	cases := []struct {
+		name string
+		env  string
+		p    Provider
+	}{
+		{"claude-code", ClaudeStateDirEnv, ClaudeCode{}},
+		{"cursor", CursorStateDirEnv, Cursor{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(tc.env, t.TempDir()) // no projects/ inside
+			var err error
+			stderr := captureStderr(t, func() {
+				_, _, err = tc.p.FindSessionByID("x")
+			})
+			if err == nil || err.Error() != `session not found: "x"` {
+				t.Errorf("FindSessionByID error = %v, want session not found: \"x\"", err)
+			}
+			if stderr != "" {
+				t.Errorf("FindSessionByID wrote to stderr: %q", stderr)
+			}
+		})
+	}
+}
+
+func TestClaudeFindSessionByIDMatchesOnFilenameWithoutReadingTranscript(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(ClaudeStateDirEnv, dir)
+	const id = "aaaaaaaa-1111-1111-1111-111111111111"
+	path := filepath.Join(dir, "projects", "proj", id+".jsonl")
+	mkfifo(t, path)
+
+	gotID, gotPath, err := findWithin(t, func() (string, string, error) {
+		return ClaudeCode{}.FindSessionByID("aaaaaaaa")
+	})
+	if err != nil || gotID != id || gotPath != path {
+		t.Errorf("FindSessionByID = (%q, %q, %v), want (%q, %q, nil)", gotID, gotPath, err, id, path)
+	}
+}
+
+func TestCursorFindSessionByIDMatchesOnFilenameWithoutReadingTranscript(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(CursorStateDirEnv, dir)
+	const id = "8b8e4d09-c7c9-402f-82c0-a61e11e7d0a5"
+	path := filepath.Join(dir, "projects", "ws", "agent-transcripts", id, id+".jsonl")
+	mkfifo(t, path)
+
+	gotID, gotPath, err := findWithin(t, func() (string, string, error) {
+		return Cursor{}.FindSessionByID("8b8e")
+	})
+	if err != nil || gotID != id || gotPath != path {
+		t.Errorf("FindSessionByID = (%q, %q, %v), want (%q, %q, nil)", gotID, gotPath, err, id, path)
 	}
 }

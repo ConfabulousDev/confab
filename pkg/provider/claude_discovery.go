@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/ConfabulousDev/confab/pkg/types"
 )
 
@@ -31,31 +30,24 @@ func (p ClaudeCode) ScanSessions() ([]SessionInfo, error) {
 		return nil, fmt.Errorf("failed to get projects directory: %w", err)
 	}
 
-	if _, err := os.Stat(projectsDir); os.IsNotExist(err) {
-		return nil, nil
-	}
-
 	var sessions []SessionInfo
-	var skippedPaths []string
-
-	err = filepath.WalkDir(projectsDir, func(path string, d os.DirEntry, err error) error {
+	for _, f := range walkSessionFiles(projectsDir, "scan", claudeSessionID) {
+		info, err := f.d.Info()
 		if err != nil {
-			logger.Warn("Failed to access path during scan: %s: %v", path, err)
-			skippedPaths = append(skippedPaths, path)
-			return nil
+			continue
 		}
-
-		session := parseClaudeSessionFromPath(path, d, projectsDir)
-		if session != nil {
-			sessions = append(sessions, *session)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to walk projects directory: %w", err)
+		relPath, _ := filepath.Rel(projectsDir, filepath.Dir(f.path))
+		meta := headMetadata(f.path, extractClaudeMetadata)
+		sessions = append(sessions, SessionInfo{
+			SessionID:        f.id,
+			TranscriptPath:   f.path,
+			ProjectPath:      relPath,
+			ModTime:          info.ModTime(),
+			SizeBytes:        info.Size(),
+			Summary:          meta.Summary,
+			FirstUserMessage: meta.FirstUserMessage,
+		})
 	}
-
-	reportSkippedPaths(skippedPaths, "scan")
 
 	sort.Slice(sessions, func(i, j int) bool {
 		return sessions[i].ModTime.Before(sessions[j].ModTime)
@@ -65,46 +57,30 @@ func (p ClaudeCode) ScanSessions() ([]SessionInfo, error) {
 }
 
 // FindSessionByID resolves a full or partial Claude session ID to its
-// full ID and transcript path. Walk-up is identity for Claude (no thread
-// tree). Returns an error on no-match or ambiguous prefix.
+// full ID and transcript path, matching on filenames only. Walk-up is
+// identity for Claude (no thread tree). Returns an error on no-match or
+// ambiguous prefix.
 func (p ClaudeCode) FindSessionByID(partialID string) (string, string, error) {
 	projectsDir, err := p.ProjectsDir()
 	if err != nil {
 		return "", "", err
 	}
+	return findSessionFile(projectsDir, partialID, claudeSessionID)
+}
 
-	var matches []SessionInfo
-	var skippedPaths []string
-
-	err = filepath.WalkDir(projectsDir, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			logger.Warn("Failed to access path during search: %s: %v", path, walkErr)
-			skippedPaths = append(skippedPaths, path)
-			return nil
-		}
-
-		session := parseClaudeSessionFromPath(path, d, projectsDir)
-		if session == nil {
-			return nil
-		}
-		if strings.HasPrefix(session.SessionID, partialID) {
-			matches = append(matches, *session)
-		}
-		return nil
-	})
-	if err != nil {
-		logger.Warn("Failed to walk projects directory: %v", err)
+// claudeSessionID reports whether path is a Claude session transcript and,
+// if so, its session ID: a *.jsonl file, not an agent-* sidechain, whose
+// stem is a full UUID.
+func claudeSessionID(path string, d os.DirEntry) (string, bool) {
+	name := d.Name()
+	if d.IsDir() || !strings.HasSuffix(path, ".jsonl") || strings.HasPrefix(name, "agent-") {
+		return "", false
 	}
-
-	reportSkippedPaths(skippedPaths, "search")
-
-	if len(matches) == 0 {
-		return "", "", fmt.Errorf("session not found: %s", partialID)
+	sessionID := strings.TrimSuffix(name, ".jsonl")
+	if len(sessionID) != claudeUUIDLength {
+		return "", false
 	}
-	if len(matches) > 1 {
-		return "", "", fmt.Errorf("ambiguous session ID '%s' matches %d sessions", partialID, len(matches))
-	}
-	return matches[0].SessionID, matches[0].TranscriptPath, nil
+	return sessionID, true
 }
 
 // ExtractMetadata parses summary, first user message, and summary links
@@ -123,72 +99,9 @@ func (p ClaudeCode) ExtractMetadata(lines []string) SessionMetadata {
 	return extractClaudeMetadata(lines)
 }
 
-// extractClaudeSessionMetadataFromFile reads the head of a transcript file
-// and returns its summary and first user message. Used by parse-session-
-// from-path to populate the SessionInfo title fields during ScanSessions.
-func extractClaudeSessionMetadataFromFile(transcriptPath string) SessionMetadata {
-	lines, err := readHeadLines(transcriptPath)
-	// Open failures (lines==nil) degrade silently; scan errors log a
-	// warning but we still process whatever was collected.
-	if err != nil && lines != nil {
-		logger.Warn("Error reading transcript %s during metadata extraction: %v", transcriptPath, err)
-	}
-	return extractClaudeMetadata(lines)
-}
-
-// reportSkippedPaths prints a user-friendly warning about paths that couldn't be accessed.
-func reportSkippedPaths(skippedPaths []string, operation string) {
-	if len(skippedPaths) == 0 {
-		return
-	}
-	fmt.Fprintf(os.Stderr, "\n⚠ Warning: Could not access %d path(s) during %s:\n", len(skippedPaths), operation)
-	for _, p := range skippedPaths {
-		fmt.Fprintf(os.Stderr, "  - %s\n", p)
-	}
-	fmt.Fprintf(os.Stderr, "Check permissions or see logs at ~/.confab/logs/confab.log\n\n")
-}
-
-// parseClaudeSessionFromPath checks if a path is a valid session
-// transcript and returns SessionInfo with summary + first user message
-// extracted. Returns nil for directories, agent files, or non-UUID names.
-func parseClaudeSessionFromPath(path string, d os.DirEntry, projectsDir string) *SessionInfo {
-	if d.IsDir() {
-		return nil
-	}
-	if !strings.HasSuffix(path, ".jsonl") {
-		return nil
-	}
-	name := d.Name()
-	if strings.HasPrefix(name, "agent-") {
-		return nil
-	}
-
-	sessionID := strings.TrimSuffix(name, ".jsonl")
-	if len(sessionID) != claudeUUIDLength {
-		return nil
-	}
-
-	info, err := d.Info()
-	if err != nil {
-		return nil
-	}
-
-	relPath, _ := filepath.Rel(projectsDir, filepath.Dir(path))
-	meta := extractClaudeSessionMetadataFromFile(path)
-	return &SessionInfo{
-		SessionID:        sessionID,
-		TranscriptPath:   path,
-		ProjectPath:      relPath,
-		ModTime:          info.ModTime(),
-		SizeBytes:        info.Size(),
-		Summary:          meta.Summary,
-		FirstUserMessage: meta.FirstUserMessage,
-	}
-}
-
 // extractClaudeMetadata is the in-memory extraction primitive shared by
-// ExtractMetadata (chunk-time) and extractClaudeSessionMetadataFromFile
-// (scan-time).
+// ExtractMetadata (chunk-time) and ScanSessions (scan-time, via
+// headMetadata).
 func extractClaudeMetadata(lines []string) SessionMetadata {
 	var result SessionMetadata
 

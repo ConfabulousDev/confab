@@ -811,3 +811,27 @@ func TestCodexDefaultCWD(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexFindRolloutByIDErrorsQuoteThePartialID(t *testing.T) {
+	t.Run("missing sessions dir", func(t *testing.T) {
+		t.Setenv(CodexStateDirEnv, t.TempDir())
+		_, _, err := (Codex{}).FindSessionByID("abc")
+		if err == nil || err.Error() != `session not found: "abc"` {
+			t.Errorf("FindSessionByID error = %v, want session not found: \"abc\"", err)
+		}
+	})
+	t.Run("ambiguous prefix", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		t.Setenv(CodexStateDirEnv, tmpDir)
+		sessionsDir := filepath.Join(tmpDir, "sessions", "2026", "05", "15")
+		if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		writeCodexRollout(t, sessionsDir, "aaaa1111-1111-1111-1111-111111111111", `"thread_source":"user"`)
+		writeCodexRollout(t, sessionsDir, "aaaa2222-2222-2222-2222-222222222222", `"thread_source":"user"`)
+		_, _, err := (Codex{}).FindSessionByID("aaaa")
+		if err == nil || err.Error() != `ambiguous session ID "aaaa" matches 2 sessions` {
+			t.Errorf("FindSessionByID error = %v, want ambiguous session ID \"aaaa\" matches 2 sessions", err)
+		}
+	})
+}

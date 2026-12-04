@@ -447,13 +447,11 @@ func resolveOpencodeRoot(ctx context.Context, reader *OpenCodeDBReader, partialI
 	if err != nil {
 		return "", err
 	}
-	if len(matches) == 0 {
-		return "", fmt.Errorf("session not found: %s", partialID)
+	match, err := uniqueMatch(partialID, matches)
+	if err != nil {
+		return "", err
 	}
-	if len(matches) > 1 {
-		return "", fmt.Errorf("ambiguous session ID '%s' matches %d sessions", partialID, len(matches))
-	}
-	return reader.ResolveOpencodeRoot(ctx, matches[0])
+	return reader.ResolveOpencodeRoot(ctx, match)
 }
 
 func (Opencode) ExtractMetadata([]string) SessionMetadata {
