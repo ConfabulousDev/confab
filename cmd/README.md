@@ -40,7 +40,7 @@ CLI command layer built on [Cobra](https://github.com/spf13/cobra). Each file de
 | `skills.go` | `confab skills add/remove/show` — `add`/`remove` install/uninstall the bundled skill stubs for supported providers. `add` defaults to detected providers; `remove` defaults to all supported provider dirs (now includes opencode — kata m9mb bug fix). Target resolution shares `detectedOrNamedProviders`/`allOrNamedProviders` with `hooks.go`. `show <name>` (kata 9298) prints a skill's full instructions (`config.BundledSkillPayload`) for `--provider`, which it requires; the installed stub tells the agent to run it. `show --config-dir <dir>` (kata jpdh; claude-code only, validated through `resolveProviderTarget`) renders the payload's `confab retro` and `confab session download` commands with the same `--provider`/`--config-dir`, so both target that dir's binding. `show` also passes the provider's `StateDir()` (the `--config-dir` override, or the `CONFAB_CLAUDE_DIR`/`CONFAB_CODEX_DIR`-aware default), which roots the payload's local raw-transcript glob (kata jvwq). A Claude stub carries its install dir as `--config-dir`. |
 | `autoupdate.go` | Enable/disable auto-update |
 | `version.go` | Print version info |
-| `redaction.go` | Test redaction rules against a file |
+| `redaction.go` | `redaction-test`: streams a JSONL file line by line (no line cap) through `RedactJSONLine`, keeping each line ending, to stdout |
 
 ## Command Tree
 

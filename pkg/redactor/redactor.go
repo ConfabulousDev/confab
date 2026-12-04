@@ -1,15 +1,12 @@
 package redactor
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/ConfabulousDev/confab/pkg/config"
-	"github.com/ConfabulousDev/confab/pkg/types"
 )
 
 // Redactor handles redaction of sensitive data
@@ -120,57 +117,6 @@ func (r *Redactor) applyRegex(input string, p compiledPattern) string {
 		return r.redactCaptureGroup(input, p)
 	}
 	return r.redactFullMatch(input, p)
-}
-
-// RedactJSONL redacts sensitive data from JSONL content by parsing each line,
-// recursively redacting string values, and re-serializing. This ensures JSON
-// structure is never corrupted by redaction patterns.
-func (r *Redactor) RedactJSONL(input []byte) []byte {
-	var result bytes.Buffer
-	scanner := bufio.NewScanner(bytes.NewReader(input))
-
-	// Handle large lines (transcripts can have big content blocks)
-	scanner.Buffer(make([]byte, 64*1024), types.MaxJSONLLineSize)
-
-	first := true
-	writeLine := func(b []byte) {
-		if !first {
-			result.WriteByte('\n')
-		}
-		result.Write(b)
-		first = false
-	}
-
-	for scanner.Scan() {
-		line := scanner.Bytes()
-
-		// Preserve empty lines as-is
-		if len(bytes.TrimSpace(line)) == 0 {
-			writeLine(nil)
-			continue
-		}
-
-		// Parse JSON
-		var data interface{}
-		if err := json.Unmarshal(line, &data); err != nil {
-			// If parsing fails, fall back to text-based redaction
-			writeLine([]byte(r.Redact(string(line))))
-			continue
-		}
-
-		// Recursively redact string values and re-serialize
-		redacted := r.redactValueWithFieldContext(data, "")
-		output, err := json.Marshal(redacted)
-		if err != nil {
-			// Shouldn't happen, but fall back to original if it does
-			writeLine(line)
-			continue
-		}
-
-		writeLine(output)
-	}
-
-	return result.Bytes()
 }
 
 // RedactJSONLine redacts a single JSON line, parsing it and applying redaction

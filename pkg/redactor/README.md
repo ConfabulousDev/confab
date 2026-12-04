@@ -6,7 +6,7 @@ JSON-aware sensitive data redaction engine. Applies regex patterns to transcript
 
 | File | Role |
 |------|------|
-| `redactor.go` | Core redaction engine: `Redactor`, `Redact`, `RedactJSONL`, JSON walking |
+| `redactor.go` | Core redaction engine: `Redactor`, `Redact`, `RedactJSONLine`, JSON walking |
 
 ## Two Pattern Modes
 
@@ -19,13 +19,13 @@ A regex on field **names** (e.g., `password|secret|api_key`). When a field name 
 ## Key API
 
 ```go
-redactor := redactor.NewFromConfig(redactionConfig)  // from pkg/config types
-redacted := redactor.RedactJSONL(rawBytes)            // JSON-aware, line-by-line
-redacted := redactor.Redact(plainText)                // text-only fallback
+r, err := redactor.NewFromConfig(redactionConfig) // (*Redactor, error); nil when no patterns
+redacted := r.RedactJSONLine(line)                // JSON-aware, one JSONL line
+redacted := r.Redact(plainText)                   // text-only fallback
 ```
 
-- **`NewFromConfig(cfg)`** — Creates redactor from config. Includes default patterns if `use_default_patterns` is true. Returns `nil` if no patterns (callers must nil-check).
-- **`RedactJSONL([]byte)`** — Processes JSONL: parses each line as JSON, recursively walks the structure, redacts string values, re-serializes. Falls back to text-mode `Redact()` for invalid JSON lines.
+- **`NewFromConfig(cfg) (*Redactor, error)`** — Creates redactor from config; errors if a pattern regex doesn't compile. Includes default patterns if `use_default_patterns` is true. Returns `nil` if no patterns (callers must nil-check).
+- **`RedactJSONLine(line)`** — Redacts one JSONL line (without its line ending): parses it as JSON, recursively walks the structure, redacts string values, re-serializes. Falls back to text-mode `Redact()` for a line that isn't valid JSON. Callers split the lines: `pkg/sync`'s `FileTracker.ReadChunk` per chunk line, and `cmd/redaction.go` (`confab redaction-test`) streaming a file with no line cap.
 - **`Redact(input)`** — Plain text redaction. Only applies value-based patterns (field-based patterns need JSON context).
 
 ## How to Extend
@@ -40,7 +40,7 @@ redacted := redactor.Redact(plainText)                // text-only fallback
 - **The engine is JSON-shape- and provider-agnostic.** `RedactJSONLine` walks any JSON value tree; Claude transcripts, Claude agent JSONL, Codex rollouts, and OpenCode materialized JSONL all flow through the same pattern set. The backend's per-provider Redactions analytics cards depend on this CLI-side guarantee.
 - **Redaction markers use `[REDACTED:TYPE]` format.** The `TYPE` comes from the pattern's `Type` field. Must be consistent — the backend may parse these markers.
 - **Field-based patterns only work in JSON context.** They're skipped in plain text `Redact()` because there's no field name to match against.
-- **Must handle lines up to 10MB.** Uses a local `maxLineSize` constant (10MB, same value as `types.MaxJSONLLineSize`). Large tool results in transcripts can approach this limit.
+- **No line-length limit here.** The engine takes one line as a string; any cap belongs to the caller that reads lines (the sync tracker sizes its line buffer from `types.MaxJSONLLineSize`).
 - **Capture group redaction uses submatch byte indices**, not string replacement, to avoid replacing repeated text elsewhere in the match.
 
 ## Design Decisions
