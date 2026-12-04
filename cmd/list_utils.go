@@ -4,11 +4,8 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"sort"
 	"strconv"
 	"time"
-
-	"github.com/ConfabulousDev/confab/pkg/provider"
 )
 
 // sinceRe matches a --since value: a whole number followed by one unit.
@@ -41,40 +38,4 @@ func parseSince(s string) (time.Duration, error) {
 		return 0, invalid
 	}
 	return time.Duration(value) * unit, nil
-}
-
-// scanAndFilterSessions returns the provider's sessions, optionally limited to
-// those active (last modified) within the --since window, sorted most-recent
-// first.
-func scanAndFilterSessions(p provider.Provider, since string) ([]provider.SessionInfo, error) {
-	window, err := parseSince(since)
-	if err != nil {
-		return nil, err
-	}
-
-	sessions, err := p.ScanSessions()
-	if err != nil {
-		return nil, fmt.Errorf("failed to scan sessions: %w", err)
-	}
-
-	if len(sessions) == 0 {
-		return nil, nil
-	}
-
-	if window > 0 {
-		cutoff := time.Now().Add(-window)
-		var filtered []provider.SessionInfo
-		for _, s := range sessions {
-			if s.ModTime.After(cutoff) {
-				filtered = append(filtered, s)
-			}
-		}
-		sessions = filtered
-	}
-
-	sort.Slice(sessions, func(i, j int) bool {
-		return sessions[i].ModTime.After(sessions[j].ModTime)
-	})
-
-	return sessions, nil
 }

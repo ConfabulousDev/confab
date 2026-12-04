@@ -24,7 +24,7 @@ This is a stdlib-only leaf package so it can be imported by any package without 
 ## Out of scope
 
 - `~/.claude` and `~/.codex` paths — those have their own helpers in `pkg/config` (`GetClaudeStateDir`) and `pkg/provider` respectively, with `CONFAB_CLAUDE_DIR` / `CONFAB_CODEX_DIR` env-override semantics.
-- `~/.local/bin` — install/update destination paths live in `cmd/install.go` and `cmd/update.go`.
+- `~/.local/bin` — the install/update destination is `defaultInstallDir()` in `cmd/install.go`, used by `cmd/update.go` too.
 
 ## Testing
 

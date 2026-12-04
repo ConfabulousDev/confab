@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/spf13/cobra"
 )
@@ -31,30 +32,20 @@ func runInstall(cmd *cobra.Command, args []string) error {
 	fmt.Println("=== Confabulous Code: Install ===")
 	fmt.Println()
 
-	// Get current executable path
-	execPath, err := os.Executable()
-	if err != nil {
-		logger.Error("Failed to get executable path: %v", err)
-		return fmt.Errorf("failed to get executable path: %w", err)
-	}
-
-	// Resolve symlinks to get the real path
-	execPath, err = filepath.EvalSymlinks(execPath)
+	execPath, err := config.GetBinaryPath()
 	if err != nil {
 		logger.Error("Failed to resolve executable path: %v", err)
-		return fmt.Errorf("failed to resolve executable path: %w", err)
+		return err
 	}
 	logger.Debug("Current executable: %s", execPath)
 
-	// Determine destination directory
 	destDir := installDest
 	if destDir == "" {
-		homeDir, err := os.UserHomeDir()
+		destDir, err = defaultInstallDir()
 		if err != nil {
-			logger.Error("Failed to get home directory: %v", err)
-			return fmt.Errorf("failed to get home directory: %w", err)
+			logger.Error("Failed to determine install directory: %v", err)
+			return err
 		}
-		destDir = filepath.Join(homeDir, ".local", "bin")
 	}
 
 	// Expand ~ if present
@@ -121,6 +112,15 @@ func runInstall(cmd *cobra.Command, args []string) error {
 
 	logger.Info("Install complete")
 	return nil
+}
+
+// defaultInstallDir is where install and update put the binary: ~/.local/bin.
+func defaultInstallDir() (string, error) {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to get home directory: %w", err)
+	}
+	return filepath.Join(homeDir, ".local", "bin"), nil
 }
 
 // copyFile copies a file from src to dst

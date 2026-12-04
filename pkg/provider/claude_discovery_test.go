@@ -146,10 +146,6 @@ func TestClaudeCodeScanSessions(t *testing.T) {
 			t.Errorf("Expected to find session %s", id)
 		}
 	}
-
-	if len(sessions) >= 2 && sessions[0].ModTime.After(sessions[1].ModTime) {
-		t.Error("Sessions not sorted by mod time (oldest first)")
-	}
 }
 
 func TestClaudeCodeScanSessions_EmptyDirectory(t *testing.T) {

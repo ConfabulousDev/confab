@@ -14,18 +14,25 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/provider"
 )
 
-// seedConfig writes an UploadConfig to a temp CONFAB_CONFIG_PATH for the test.
-func seedConfig(t *testing.T, cfg config.UploadConfig) {
+// writeConfigFile writes cfg as JSON to path, the one config writer the cmd
+// tests share.
+func writeConfigFile(t *testing.T, path string, cfg config.UploadConfig) {
 	t.Helper()
-	cfgPath := filepath.Join(t.TempDir(), "config.json")
-	t.Setenv("CONFAB_CONFIG_PATH", cfgPath)
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatalf("marshal config: %v", err)
 	}
-	if err := os.WriteFile(cfgPath, data, 0o600); err != nil {
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
+}
+
+// seedConfig writes cfg to a fresh temp file and points CONFAB_CONFIG_PATH at it.
+func seedConfig(t *testing.T, cfg config.UploadConfig) {
+	t.Helper()
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("CONFAB_CONFIG_PATH", cfgPath)
+	writeConfigFile(t, cfgPath, cfg)
 }
 
 // TestNewAuthedClientForBinding_DefaultBinding resolves the top-level creds when

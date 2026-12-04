@@ -186,15 +186,11 @@ func handleMCPPRCreate(p provider.Provider, hookInput *toolUseHookInput, w io.Wr
 	return nil
 }
 
-// resolveCommitLinkingProvider reads the --provider hook flag, normalizes
-// it, and gates on the provider's SupportsCommitLinking. Providers that
-// don't advertise support cause the caller to silently no-op.
+// resolveCommitLinkingProvider resolves the --provider hook flag and gates
+// on the provider's SupportsCommitLinking. Providers that don't advertise
+// support cause the caller to silently no-op.
 func resolveCommitLinkingProvider() (provider.Provider, error) {
-	name, err := provider.NormalizeName(hookProviderName)
-	if err != nil {
-		return nil, err
-	}
-	p, err := provider.Get(name)
+	p, err := provider.Get(hookProviderName)
 	if err != nil {
 		return nil, err
 	}

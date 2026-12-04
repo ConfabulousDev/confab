@@ -62,11 +62,6 @@ func init() {
 	syncCmd.AddCommand(syncStartCmd)
 	syncCmd.AddCommand(syncStopCmd)
 	syncCmd.AddCommand(syncStatusCmd)
-
-	// Forward the --bg-daemon flag to sync start for backwards compatibility.
-	// Old daemon processes may still call "sync start --bg-daemon".
-	syncStartCmd.Flags().StringVar(&bgDaemonData, "bg-daemon", "", "")
-	syncStartCmd.Flags().MarkHidden("bg-daemon")
 }
 
 // showSyncStatus displays all running sync daemons

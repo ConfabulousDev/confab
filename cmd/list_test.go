@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -176,51 +177,88 @@ func TestListSessions_Integration(t *testing.T) {
 	}
 }
 
-func TestListSessions_FilterBySince(t *testing.T) {
-	tmpDir := t.TempDir()
-	t.Setenv("CONFAB_CLAUDE_DIR", tmpDir)
+// scanLocalSessions keeps only sessions active after the cutoff, across every
+// detected provider; a zero cutoff keeps everything.
+func TestScanLocalSessions_CutoffFiltersAcrossProviders(t *testing.T) {
+	seedListSessions(t) // fresh + 30-day-old Claude sessions
+	seedCodexRoot(t, codexRootID)
+	stubDetected(t, provider.NameClaudeCode, provider.NameCodex)
 
-	projectsDir := filepath.Join(tmpDir, "projects")
-	project := filepath.Join(projectsDir, "test-project")
-	os.MkdirAll(project, 0755)
-
-	recentSession := filepath.Join(project, "aaaaaaaa-1111-1111-1111-111111111111.jsonl")
-	if err := os.WriteFile(recentSession, []byte(`{"type":"summary","summary":"Recent session"}`), 0644); err != nil {
-		t.Fatalf("write recent session: %v", err)
+	ids := func(sessions []localSession) map[string]string {
+		out := map[string]string{}
+		for _, s := range sessions {
+			out[s.Info.SessionID] = s.Provider
+		}
+		return out
 	}
 
-	// Plant an old session that must be filtered OUT. Without this,
-	// the test would pass even if scanAndFilterSessions returned every
-	// session regardless of --since — the assertion `len == 1` would
-	// be satisfied by the recent-only setup.
-	oldSession := filepath.Join(project, "bbbbbbbb-2222-2222-2222-222222222222.jsonl")
-	if err := os.WriteFile(oldSession, []byte(`{"type":"summary","summary":"Old session"}`), 0644); err != nil {
-		t.Fatalf("write old session: %v", err)
-	}
-	oldTime := time.Now().Add(-25 * time.Hour)
-	if err := os.Chtimes(oldSession, oldTime, oldTime); err != nil {
-		t.Fatalf("chtimes old session: %v", err)
-	}
-
-	filtered, err := scanAndFilterSessions(provider.ClaudeCode{}, "1h")
+	recent, err := scanLocalSessions("", time.Now().Add(-5*24*time.Hour))
 	if err != nil {
-		t.Fatalf("scanAndFilterSessions error: %v", err)
+		t.Fatalf("scanLocalSessions: %v", err)
 	}
-	if len(filtered) != 1 {
-		t.Fatalf("Expected 1 session within last hour, got %d", len(filtered))
+	got := ids(recent)
+	want := map[string]string{freshClaudeID: provider.NameClaudeCode, codexRootID: provider.NameCodex}
+	if len(got) != len(want) {
+		t.Fatalf("sessions within the cutoff = %v, want %v", got, want)
 	}
-	if got := filtered[0].SessionID; got != "aaaaaaaa-1111-1111-1111-111111111111" {
-		t.Errorf("expected recent session retained, got %q", got)
+	for id, p := range want {
+		if got[id] != p {
+			t.Errorf("session %s: provider %q, want %q (all: %v)", id, got[id], p, got)
+		}
 	}
 
-	// Sanity-check the inverse: with no filter, both should appear.
-	all, err := scanAndFilterSessions(provider.ClaudeCode{}, "")
+	all, err := scanLocalSessions("", time.Time{})
 	if err != nil {
-		t.Fatalf("scanAndFilterSessions(unfiltered) error: %v", err)
+		t.Fatalf("scanLocalSessions(zero cutoff): %v", err)
 	}
-	if len(all) != 2 {
-		t.Errorf("Expected 2 sessions without filter, got %d", len(all))
+	if got := ids(all); len(got) != 3 || got[oldClaudeID] != provider.NameClaudeCode {
+		t.Errorf("a zero cutoff must keep every session, including the old one; got %v", got)
 	}
+}
+
+// Rows with the same last activity order deterministically: provider in
+// registry order, then local ID, then confab ID, whatever order they arrive in.
+func TestJoinSessions_EqualActivityTieBreak(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	local := []localSession{
+		{Provider: provider.NameCursor, Info: provider.SessionInfo{SessionID: "c1", ModTime: at}},
+		{Provider: provider.NameCodex, Info: provider.SessionInfo{SessionID: "x2", ModTime: at}},
+		localClaude(provider.SessionInfo{SessionID: "b", ModTime: at}),
+		{Provider: provider.NameCodex, Info: provider.SessionInfo{SessionID: "x1", ModTime: at}},
+		localClaude(provider.SessionInfo{SessionID: "a", ModTime: at}),
+	}
+	remote := []ownedSession{
+		{ID: "r2", ExternalID: "remote-2", Provider: provider.NameOpencode, LastActivityAt: at},
+		{ID: "r1", ExternalID: "remote-1", Provider: provider.NameOpencode, LastActivityAt: at},
+		{ID: "newer", ExternalID: "remote-3", Provider: provider.NameCursor, LastActivityAt: at.Add(time.Second)},
+	}
+	type key struct{ provider, local, confab string }
+	want := []key{
+		{provider.NameCursor, "", "newer"}, // activity desc comes first
+		{provider.NameClaudeCode, "a", ""},
+		{provider.NameClaudeCode, "b", ""},
+		{provider.NameCodex, "x1", ""},
+		{provider.NameCodex, "x2", ""},
+		{provider.NameOpencode, "", "r1"},
+		{provider.NameOpencode, "", "r2"},
+		{provider.NameCursor, "c1", ""},
+	}
+	check := func(t *testing.T, local []localSession, remote []ownedSession) {
+		t.Helper()
+		rows := joinSessions(local, remote)
+		if len(rows) != len(want) {
+			t.Fatalf("want %d rows, got %d: %+v", len(want), len(rows), rows)
+		}
+		for i, w := range want {
+			if g := (key{rows[i].Provider, rows[i].LocalID, rows[i].ConfabID}); g != w {
+				t.Errorf("row %d = %+v, want %+v", i, g, w)
+			}
+		}
+	}
+	check(t, local, remote)
+	slices.Reverse(local)
+	slices.Reverse(remote)
+	check(t, local, remote)
 }
 
 func TestParseSince(t *testing.T) {

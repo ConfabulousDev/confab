@@ -191,8 +191,7 @@ func (p Codex) scanCodexSessions() ([]CodexSessionInfo, error) {
 // ScanSessions projects scanCodexSessions to the cross-provider
 // SessionInfo shape. FirstUserMessage is extracted from each rollout's
 // first user-message event_msg line, in either shape Codex emits (capped
-// to maxLinesForExtraction). Sessions are returned oldest first to match
-// Claude's ordering.
+// to maxLinesForExtraction).
 func (p Codex) ScanSessions() ([]SessionInfo, error) {
 	codex, err := p.scanCodexSessions()
 	if err != nil {

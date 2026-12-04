@@ -487,7 +487,7 @@ func TestSaveWorksWhileSyncDisabled(t *testing.T) {
 	defer server.Close()
 
 	_, sessionID, _ := setupSaveTestEnv(t, server.URL)
-	seedConfigAt(t, os.Getenv("CONFAB_CONFIG_PATH"), config.UploadConfig{BackendURL: server.URL, APIKey: "test-key-12345678", SyncDisabled: true})
+	writeConfigFile(t, os.Getenv("CONFAB_CONFIG_PATH"), config.UploadConfig{BackendURL: server.URL, APIKey: "test-key-12345678", SyncDisabled: true})
 
 	if err := saveViaDefault(t, provider.ClaudeCode{}, []string{sessionID}); err != nil {
 		t.Fatalf("save must work while sync is disabled: %v", err)
@@ -502,9 +502,10 @@ func TestSaveWorksWhileSyncDisabled(t *testing.T) {
 // rejects non-contiguous chunks with 400 like confab-web does. Kept separate
 // from saveTestBackend so the stateless tests stay unchanged.
 type statefulSaveBackend struct {
-	mu     gosync.Mutex
-	lines  map[string]int
-	chunks []sync.ChunkRequest
+	mu         gosync.Mutex
+	lines      map[string]int
+	chunks     []sync.ChunkRequest
+	failChunks bool // reject every chunk with 400
 }
 
 func newStatefulSaveBackend() *statefulSaveBackend {
@@ -526,6 +527,11 @@ func (b *statefulSaveBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	case "/api/v1/sync/chunk":
 		var req sync.ChunkRequest
 		json.Unmarshal(body, &req)
+		if b.failChunks {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": "chunk rejected"})
+			return
+		}
 		if want := b.lines[req.FileName] + 1; req.FirstLine != want {
 			w.WriteHeader(http.StatusBadRequest)
 			json.NewEncoder(w).Encode(map[string]string{
@@ -594,6 +600,9 @@ func TestSaveCodex_SaveTwice_ChildResumesAtBackendPosition(t *testing.T) {
 	if got.FirstLine != 3 || len(got.Lines) != 1 {
 		t.Errorf("child chunk = (first_line %d, %d lines), want (3, 1)", got.FirstLine, len(got.Lines))
 	}
+	if !strings.Contains(out, "✓ Uploaded (1 chunks)") {
+		t.Errorf("save must report the one uploaded chunk:\n%s", out)
+	}
 }
 
 // Spec (D0b/D2): when a backend-known file is gone locally, `confab save`
@@ -618,5 +627,44 @@ func TestSaveCodex_SaveTwice_DeletedChild_WarnsUnmatched(t *testing.T) {
 	}
 	if !strings.Contains(out, "✓ Uploaded") {
 		t.Errorf("output missing the ✓ line:\n%s", out)
+	}
+}
+
+// A failed upload still reports backend files missing locally: the ⚠ line
+// prints alongside the upload error, and no ✓ line is printed.
+func TestSaveCodex_UploadErrorStillReportsUnmatched(t *testing.T) {
+	backend := newStatefulSaveBackend()
+	child, childName, rootID := codexSaveTwiceSetup(t, backend)
+	if err := os.Remove(child.Path()); err != nil {
+		t.Fatal(err)
+	}
+	backend.mu.Lock()
+	for name := range backend.lines {
+		if name != childName {
+			backend.lines[name] = 0 // the root must be re-sent, and that upload fails
+		}
+	}
+	backend.failChunks = true
+	backend.mu.Unlock()
+
+	var saveErr error
+	var stdout string
+	stderr := captureStderr(t, func() {
+		stdout = captureStdout(t, func() {
+			saveErr = saveViaDefault(t, provider.Codex{}, []string{rootID})
+		})
+	})
+	if saveErr == nil {
+		t.Fatal("save must fail when the upload fails")
+	}
+	if !strings.Contains(stderr, "Error uploading:") {
+		t.Errorf("stderr missing the upload error:\n%s", stderr)
+	}
+	want := "⚠ 1 file(s) on the backend weren't found locally and weren't updated: " + childName
+	if !strings.Contains(stdout, want) {
+		t.Errorf("stdout missing %q on the error path:\n%s", want, stdout)
+	}
+	if strings.Contains(stdout, "✓ Uploaded") {
+		t.Errorf("a failed save must not print the ✓ line:\n%s", stdout)
 	}
 }

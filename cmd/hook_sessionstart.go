@@ -54,11 +54,7 @@ func sessionStartFromHook() error {
 // sessionStartFromReader is the unified SessionStart handler.
 // Provider selection comes from the --provider flag (hookProviderName).
 func sessionStartFromReader(r io.Reader, w io.Writer) error {
-	providerName, err := provider.NormalizeName(hookProviderName)
-	if err != nil {
-		return err
-	}
-	p, err := provider.Get(providerName)
+	p, err := provider.Get(hookProviderName)
 	if err != nil {
 		return err
 	}
@@ -230,13 +226,13 @@ func runDaemon(hookInputJSON string) error {
 	if err := json.Unmarshal([]byte(hookInputJSON), &launch); err != nil {
 		return fmt.Errorf("failed to parse daemon launch input: %w", err)
 	}
-	providerName, err := provider.NormalizeName(launch.Provider)
+	p, err := provider.Get(launch.Provider)
 	if err != nil {
 		return err
 	}
 	syncInterval, syncJitter := parseSyncEnvConfig()
 	cfg := daemon.Config{
-		Provider:           providerName,
+		Provider:           p.Name(),
 		ExternalID:         launch.ExternalID,
 		TranscriptPath:     launch.TranscriptPath,
 		CWD:                launch.CWD,

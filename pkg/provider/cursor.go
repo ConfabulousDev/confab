@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/ConfabulousDev/confab/pkg/hookconfig"
@@ -395,7 +394,7 @@ func stripCursorUserQuery(text string) string {
 }
 
 // ScanSessions walks <stateDir>/projects/*/agent-transcripts/*/<id>.jsonl and
-// returns all user sessions sorted oldest first. Subagent sidechain files
+// returns all user sessions, in no particular order. Subagent sidechain files
 // (nested under .../subagents/) are excluded — only the top-level transcript
 // whose basename equals its parent directory name is a session. Cursor writes
 // real transcript files, so offline `confab save <id>` is supported (unlike
@@ -422,10 +421,6 @@ func (p Cursor) ScanSessions() ([]SessionInfo, error) {
 			FirstUserMessage: meta.FirstUserMessage,
 		})
 	}
-
-	sort.Slice(sessions, func(i, j int) bool {
-		return sessions[i].ModTime.Before(sessions[j].ModTime)
-	})
 	return sessions, nil
 }
 

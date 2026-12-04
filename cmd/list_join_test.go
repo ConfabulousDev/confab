@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ConfabulousDev/confab/pkg/codextest"
+	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 )
 
@@ -157,10 +158,7 @@ func startListBackendHandler(t *testing.T, h http.Handler) {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	cfg := `{"backend_url":"` + srv.URL + `","api_key":"test-key"}`
-	if err := os.WriteFile(os.Getenv("CONFAB_CONFIG_PATH"), []byte(cfg), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeConfigFile(t, os.Getenv("CONFAB_CONFIG_PATH"), config.UploadConfig{BackendURL: srv.URL, APIKey: "test-key"})
 }
 
 // stubDetected makes provider.DetectInstalled report exactly names.
@@ -685,6 +683,28 @@ func TestListCmd_NoProviderSkipsFailingScan(t *testing.T) {
 	}
 	if _, rows := tableRows(t, stdout); len(rows) != 2 {
 		t.Errorf("Claude sessions must still be listed:\n%s", stdout)
+	}
+}
+
+// An invalid --since fails before any provider is scanned, so a failing
+// detected provider prints no warning first.
+func TestListCmd_InvalidSinceFailsBeforeScanning(t *testing.T) {
+	seedListSessions(t)
+	stubDetected(t, provider.NameClaudeCode, provider.NameOpencode)
+	t.Setenv("CONFAB_OPENCODE_DB", filepath.Join(t.TempDir(), "missing", "opencode.db"))
+
+	code, stdout, stderr := runList(t, "--local", "-s", "0d")
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if strings.Contains(stderr, "warning: skipping") {
+		t.Errorf("an invalid --since must fail before scanning, got a scan warning:\n%s", stderr)
+	}
+	if lines := errorLines(stderr); len(lines) != 1 || !strings.HasPrefix(lines[0], "Error: invalid --since value: 0d") {
+		t.Errorf("want one invalid --since error line, got %q", lines)
+	}
+	if stdout != "" {
+		t.Errorf("want no table output, got:\n%s", stdout)
 	}
 }
 

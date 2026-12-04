@@ -45,42 +45,9 @@ func TestGet(t *testing.T) {
 	}
 }
 
-func TestNormalizeName(t *testing.T) {
-	tests := []struct {
-		name      string
-		input     string
-		want      string
-		wantError bool
-	}{
-		{"explicit claude-code", NameClaudeCode, NameClaudeCode, false},
-		{"explicit codex", NameCodex, NameCodex, false},
-		{"explicit opencode", NameOpencode, NameOpencode, false},
-		{"explicit cursor", NameCursor, NameCursor, false},
-		{"empty is an explicit error", "", "", true},
-		{"unknown provider errors", "openai", "", true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := NormalizeName(tt.input)
-			if tt.wantError {
-				if err == nil {
-					t.Fatalf("NormalizeName(%q): want error, got nil", tt.input)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("NormalizeName(%q): unexpected error: %v", tt.input, err)
-			}
-			if got != tt.want {
-				t.Fatalf("NormalizeName(%q) = %q, want %q", tt.input, got, tt.want)
-			}
-		})
-	}
-}
-
 // TestEmptyNameYieldsErrNoProvider asserts the empty provider name no longer
-// silently aliases to claude-code: both Get and NormalizeName return the
-// sentinel ErrNoProvider so callers can match on it.
+// silently aliases to claude-code: Get returns the sentinel ErrNoProvider so
+// callers can match on it.
 func TestEmptyNameYieldsErrNoProvider(t *testing.T) {
 	p, err := Get("")
 	if !errors.Is(err, ErrNoProvider) {
@@ -88,14 +55,6 @@ func TestEmptyNameYieldsErrNoProvider(t *testing.T) {
 	}
 	if p != nil {
 		t.Fatalf("Get(\"\"): provider = %v, want nil", p)
-	}
-
-	name, err := NormalizeName("")
-	if !errors.Is(err, ErrNoProvider) {
-		t.Fatalf("NormalizeName(\"\"): error = %v, want ErrNoProvider", err)
-	}
-	if name != "" {
-		t.Fatalf("NormalizeName(\"\"): name = %q, want empty", name)
 	}
 }
 

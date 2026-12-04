@@ -306,13 +306,10 @@ func installLatestRelease() (string, error) {
 		return "", err
 	}
 
-	// Install to ~/.local/bin/confab
-	homeDir, err := os.UserHomeDir()
+	binDir, err := defaultInstallDir()
 	if err != nil {
-		return "", fmt.Errorf("failed to get home directory: %w", err)
+		return "", err
 	}
-
-	binDir := filepath.Join(homeDir, ".local", "bin")
 	if err := os.MkdirAll(binDir, 0755); err != nil {
 		return "", fmt.Errorf("failed to create bin directory: %w", err)
 	}

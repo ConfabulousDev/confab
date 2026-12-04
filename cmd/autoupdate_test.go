@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -30,18 +28,6 @@ func TestIsAutoUpdateEnabled(t *testing.T) {
 	}
 }
 
-// writeTestConfig marshals cfg to JSON and writes it to configPath.
-func writeTestConfig(t *testing.T, configPath string, cfg *config.UploadConfig) {
-	t.Helper()
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal config: %v", err)
-	}
-	if err := os.WriteFile(configPath, data, 0600); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
-}
-
 // setupUpdateTest sets version to a non-dev value and creates a temp config path.
 // Returns the config path. Restores the original version on cleanup.
 func setupUpdateTest(t *testing.T) string {
@@ -60,7 +46,7 @@ func TestShouldCheckForUpdateRespectsConfig(t *testing.T) {
 	configPath := setupUpdateTest(t)
 
 	// With auto_update disabled, shouldCheckForUpdate returns false
-	writeTestConfig(t, configPath, &config.UploadConfig{AutoUpdate: boolPtr(false)})
+	writeConfigFile(t, configPath, config.UploadConfig{AutoUpdate: boolPtr(false)})
 
 	if shouldCheckForUpdate() {
 		t.Error("shouldCheckForUpdate() = true, want false when auto_update is disabled")
@@ -68,7 +54,7 @@ func TestShouldCheckForUpdateRespectsConfig(t *testing.T) {
 
 	// With auto_update enabled, shouldCheckForUpdate returns true
 	// (no last-check file exists, so time check passes)
-	writeTestConfig(t, configPath, &config.UploadConfig{AutoUpdate: boolPtr(true)})
+	writeConfigFile(t, configPath, config.UploadConfig{AutoUpdate: boolPtr(true)})
 
 	if !shouldCheckForUpdate() {
 		t.Error("shouldCheckForUpdate() = false, want true when auto_update is enabled")
@@ -79,7 +65,7 @@ func TestShouldCheckForUpdateDefaultEnabled(t *testing.T) {
 	configPath := setupUpdateTest(t)
 
 	// With no auto_update field (nil), defaults to enabled
-	writeTestConfig(t, configPath, &config.UploadConfig{})
+	writeConfigFile(t, configPath, config.UploadConfig{})
 
 	if !shouldCheckForUpdate() {
 		t.Error("shouldCheckForUpdate() = false, want true when auto_update is nil (default)")
