@@ -178,7 +178,7 @@ func (p Codex) DiscoverDescendants(reg DescendantRegistrar, rootThreadUUID strin
 			AgentRole:        row.AgentRole,
 			AgentNickname:    row.AgentNickname,
 		}
-		reg.RegisterCodexRollout(row.RolloutPath, fileName, false, meta)
+		reg.RegisterCodexRollout(row.RolloutPath, fileName, meta)
 		logger.Info("Discovered Codex descendant: thread=%s path=%s",
 			row.ThreadUUID, row.RolloutPath)
 	}

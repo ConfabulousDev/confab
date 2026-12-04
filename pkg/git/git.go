@@ -97,18 +97,36 @@ func parseRemoteVOutput(out string) []GitRemote {
 	return result
 }
 
-// DetectRemotes returns the configured git remotes for cwd. Returns
-// (nil, nil) when cwd is not a git repo or when git is unavailable —
-// silent best-effort, matching GetRepoURL's pattern.
-func DetectRemotes(cwd string) ([]GitRemote, error) {
-	if !isGitRepo(cwd) {
-		return nil, nil
+// RemoteInfo returns origin's URL, the configured remotes, and branch's
+// tracking remote for cwd, checking once whether cwd is a git repo.
+// Silent best-effort: zero values on any error. cwd == "" returns zero
+// values without running git (git would otherwise inspect the process's
+// own working directory).
+//
+// trackingRemote is looked up even when cwd is not a repo. That matches the
+// pre-w1z1 behavior (DetectTrackingRemote was never repo-gated), so git
+// config outside a repo can still supply it; kept to leave git_info
+// byte-identical.
+func RemoteInfo(cwd, branch string) (repoURL string, remotes []GitRemote, trackingRemote string) {
+	if cwd == "" {
+		return "", nil, ""
 	}
-	out, err := gitCommand(cwd, "remote", "-v")
-	if err != nil {
-		return nil, nil
+	if isGitRepo(cwd) {
+		repoURL, remotes = repoRemotes(cwd)
 	}
-	return parseRemoteVOutput(out), nil
+	return repoURL, remotes, DetectTrackingRemote(cwd, branch)
+}
+
+// repoRemotes reads origin's URL and the `git remote -v` remotes for a cwd
+// already known to be inside a git repo. Either is zero on error.
+func repoRemotes(cwd string) (repoURL string, remotes []GitRemote) {
+	if url, err := gitCommand(cwd, "config", "--get", "remote.origin.url"); err == nil {
+		repoURL = strings.TrimSpace(url)
+	}
+	if out, err := gitCommand(cwd, "remote", "-v"); err == nil {
+		remotes = parseRemoteVOutput(out)
+	}
+	return repoURL, remotes
 }
 
 // DetectTrackingRemote returns the value of branch.<branch>.remote git
@@ -146,11 +164,6 @@ func DetectGitInfo(cwd string) (*GitInfo, error) {
 
 	info := &GitInfo{}
 
-	// Get remote URL
-	if url, err := gitCommand(cwd, "config", "--get", "remote.origin.url"); err == nil {
-		info.RepoURL = strings.TrimSpace(url)
-	}
-
 	// Get current branch
 	if branch, err := gitCommand(cwd, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
 		info.Branch = strings.TrimSpace(branch)
@@ -176,11 +189,12 @@ func DetectGitInfo(cwd string) (*GitInfo, error) {
 		info.IsDirty = strings.TrimSpace(status) != ""
 	}
 
-	// Configured remotes + tracking remote for the current branch (CF-493 /
-	// CF-494 fork→upstream resolution). Best-effort: any error leaves the
-	// fields at their zero value, which the JSON omitempty drops.
+	// Origin URL, configured remotes, and the current branch's tracking
+	// remote (CF-493 / CF-494 fork→upstream resolution). cwd is already
+	// known to be a repo, so this skips RemoteInfo's own repo check.
+	// Best-effort: any error leaves a field at its zero value.
 	// DetectTrackingRemote short-circuits to "" on empty branch.
-	info.Remotes, _ = DetectRemotes(cwd)
+	info.RepoURL, info.Remotes = repoRemotes(cwd)
 	info.TrackingRemote = DetectTrackingRemote(cwd, info.Branch)
 
 	return info, nil
@@ -319,14 +333,9 @@ func ExtractGitInfoFromTranscript(transcriptPath string) (*GitInfo, error) {
 	// If we found git info and a cwd, try to get repo URL + remotes +
 	// tracking remote from that directory. cwd often doesn't exist anymore
 	// when this function is called (it's the transcript-replay path), so
-	// every call is silently best-effort. DetectTrackingRemote short-circuits
-	// to "" on empty branch.
+	// the lookup is silently best-effort.
 	if gitInfo != nil && cwd != "" {
-		if url, err := GetRepoURL(cwd); err == nil {
-			gitInfo.RepoURL = url
-		}
-		gitInfo.Remotes, _ = DetectRemotes(cwd)
-		gitInfo.TrackingRemote = DetectTrackingRemote(cwd, gitInfo.Branch)
+		gitInfo.RepoURL, gitInfo.Remotes, gitInfo.TrackingRemote = RemoteInfo(cwd, gitInfo.Branch)
 	}
 
 	return gitInfo, nil

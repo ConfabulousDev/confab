@@ -10,7 +10,6 @@ package provider
 //
 // Lives in pkg/provider so both pkg/sync (wire format) and pkg/provider's
 // Codex implementation can construct one without a package import cycle.
-// pkg/sync re-exports it via `type CodexRolloutMetadata = provider.CodexRolloutMetadata`.
 //
 // Redaction: fields below are sourced from Codex's session_meta (and the
 // SQLite state DB for descendants) and ride on the first chunk unredacted.

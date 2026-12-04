@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -200,6 +201,25 @@ func TestIsGitRepo(t *testing.T) {
 	}
 }
 
+// isolateGitConfig points git's global config at an empty file in a temp
+// HOME and disables the system config, so the developer's own git config can
+// neither break fixture setup (e.g. commit signing) nor leak into results.
+// Returns the global config path; a test writes to it to simulate a
+// user-level setting.
+func isolateGitConfig(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	global := filepath.Join(home, ".gitconfig")
+	if err := os.WriteFile(global, nil, 0644); err != nil {
+		t.Fatalf("write global gitconfig: %v", err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	return global
+}
+
 // Helper to run git commands in tests
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
@@ -377,86 +397,164 @@ func TestParseRemoteVOutput(t *testing.T) {
 	}
 }
 
-func TestDetectRemotes_NotGitRepo(t *testing.T) {
-	tmpDir := t.TempDir()
-	got, err := DetectRemotes(tmpDir)
-	if err != nil {
-		t.Errorf("DetectRemotes(non-git) error = %v, want nil", err)
-	}
-	if got != nil {
-		t.Errorf("DetectRemotes(non-git) = %+v, want nil", got)
-	}
-}
-
-func TestDetectRemotes_SingleRemote(t *testing.T) {
+// Spec (w1z1): RemoteInfo returns origin's URL, every configured remote (fetch
+// and push lines merged, in `git remote -v` order) and branch's tracking
+// remote. Best-effort: zero values on any failure. The tracking remote is
+// looked up even outside a repo, so git config there can still supply it (D5).
+func TestRemoteInfo(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available in PATH")
 	}
-	tmpDir := t.TempDir()
-	runGit(t, tmpDir, "init")
-	runGit(t, tmpDir, "remote", "add", "origin", "git@github.com:owner/repo.git")
+	const (
+		originURL   = "https://github.com/acme/repo.git"
+		upstreamURL = "https://github.com/upstream-org/repo.git"
+		originSSH   = "git@github.com:acme/repo.git"
+	)
+	origin := GitRemote{Name: "origin", FetchURL: originURL, PushURL: originURL}
+	upstream := GitRemote{Name: "upstream", FetchURL: upstreamURL, PushURL: upstreamURL}
+	repoWithRemotes := func(t *testing.T, _ string) string {
+		dir := initGitRepoWithCommit(t)
+		runGit(t, dir, "remote", "add", "origin", originURL)
+		runGit(t, dir, "remote", "add", "upstream", upstreamURL)
+		runGit(t, dir, "config", "branch.main.remote", "upstream")
+		return dir
+	}
 
-	got, err := DetectRemotes(tmpDir)
-	if err != nil {
-		t.Fatalf("DetectRemotes error: %v", err)
+	tests := []struct {
+		name         string
+		cwd          func(t *testing.T, globalConfig string) string
+		branch       string
+		wantURL      string
+		wantRemotes  []GitRemote
+		wantTracking string
+	}{
+		{
+			name:   "empty cwd",
+			cwd:    func(*testing.T, string) string { return "" },
+			branch: "main",
+		},
+		{
+			name:   "nonexistent cwd",
+			cwd:    func(t *testing.T, _ string) string { return filepath.Join(t.TempDir(), "gone") },
+			branch: "main",
+		},
+		{
+			name:   "non-repo cwd",
+			cwd:    func(t *testing.T, _ string) string { return t.TempDir() },
+			branch: "main",
+		},
+		{
+			name: "non-repo cwd still reports a global tracking remote",
+			cwd: func(t *testing.T, global string) string {
+				runGit(t, t.TempDir(), "config", "--file", global, "branch.main.remote", "origin")
+				return t.TempDir()
+			},
+			branch:       "main",
+			wantTracking: "origin",
+		},
+		{
+			name:   "repo without remotes",
+			cwd:    func(t *testing.T, _ string) string { return initGitRepoWithCommit(t) },
+			branch: "main",
+		},
+		{
+			name: "repo without remotes but with a tracking remote",
+			cwd: func(t *testing.T, _ string) string {
+				dir := initGitRepoWithCommit(t)
+				runGit(t, dir, "config", "branch.main.remote", "upstream")
+				return dir
+			},
+			branch:       "main",
+			wantTracking: "upstream",
+		},
+		{
+			name: "single remote, no tracking",
+			cwd: func(t *testing.T, _ string) string {
+				dir := initGitRepoWithCommit(t)
+				runGit(t, dir, "remote", "add", "origin", originURL)
+				return dir
+			},
+			branch:      "main",
+			wantURL:     originURL,
+			wantRemotes: []GitRemote{origin},
+		},
+		{
+			name:         "multiple remotes with upstream tracking",
+			cwd:          repoWithRemotes,
+			branch:       "main",
+			wantURL:      originURL,
+			wantRemotes:  []GitRemote{origin, upstream},
+			wantTracking: "upstream",
+		},
+		{
+			name: "cwd in a subdirectory of the repo",
+			cwd: func(t *testing.T, global string) string {
+				sub := filepath.Join(repoWithRemotes(t, global), "nested")
+				if err := os.Mkdir(sub, 0755); err != nil {
+					t.Fatalf("mkdir: %v", err)
+				}
+				return sub
+			},
+			branch:       "main",
+			wantURL:      originURL,
+			wantRemotes:  []GitRemote{origin, upstream},
+			wantTracking: "upstream",
+		},
+		{
+			name:        "empty branch skips the tracking lookup",
+			cwd:         repoWithRemotes,
+			branch:      "",
+			wantURL:     originURL,
+			wantRemotes: []GitRemote{origin, upstream},
+		},
+		{
+			name: "push URL differs from fetch URL",
+			cwd: func(t *testing.T, _ string) string {
+				dir := initGitRepoWithCommit(t)
+				runGit(t, dir, "remote", "add", "origin", originURL)
+				runGit(t, dir, "remote", "set-url", "--push", "origin", originSSH)
+				return dir
+			},
+			branch:      "main",
+			wantURL:     originURL,
+			wantRemotes: []GitRemote{{Name: "origin", FetchURL: originURL, PushURL: originSSH}},
+		},
 	}
-	want := []GitRemote{
-		{Name: "origin", FetchURL: "git@github.com:owner/repo.git", PushURL: "git@github.com:owner/repo.git"},
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("DetectRemotes = %+v, want %+v", got, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			global := isolateGitConfig(t)
+			cwd := tt.cwd(t, global)
+
+			gotURL, gotRemotes, gotTracking := RemoteInfo(cwd, tt.branch)
+
+			if gotURL != tt.wantURL {
+				t.Errorf("repoURL = %q, want %q", gotURL, tt.wantURL)
+			}
+			if !slices.Equal(gotRemotes, tt.wantRemotes) {
+				t.Errorf("remotes = %+v, want %+v", gotRemotes, tt.wantRemotes)
+			}
+			if gotTracking != tt.wantTracking {
+				t.Errorf("trackingRemote = %q, want %q", gotTracking, tt.wantTracking)
+			}
+		})
 	}
 }
 
-func TestDetectRemotes_MultiRemoteWithUpstream(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available in PATH")
-	}
-	tmpDir := t.TempDir()
-	runGit(t, tmpDir, "init")
-	runGit(t, tmpDir, "remote", "add", "origin", "git@github.com:jackie/repo.git")
-	runGit(t, tmpDir, "remote", "add", "upstream", "git@github.com:ConfabulousDev/repo.git")
+// Spec (w1z1): RemoteInfo with an empty cwd runs no git at all, so it never
+// inspects the calling process's own working directory.
+func TestRemoteInfo_EmptyCwdRunsNoGit(t *testing.T) {
+	global := isolateGitConfig(t)
+	calls := shimGitCalls(t)
+	runGit(t, t.TempDir(), "config", "--file", global, "branch.main.remote", "origin")
+	calls() // discard fixture setup
 
-	got, err := DetectRemotes(tmpDir)
-	if err != nil {
-		t.Fatalf("DetectRemotes error: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("DetectRemotes returned %d entries, want 2: %+v", len(got), got)
-	}
-	names := []string{got[0].Name, got[1].Name}
-	if names[0] != "origin" || names[1] != "upstream" {
-		t.Errorf("DetectRemotes order = %v, want [origin upstream]", names)
-	}
-	if got[0].FetchURL != "git@github.com:jackie/repo.git" {
-		t.Errorf("origin fetch URL = %q", got[0].FetchURL)
-	}
-	if got[1].FetchURL != "git@github.com:ConfabulousDev/repo.git" {
-		t.Errorf("upstream fetch URL = %q", got[1].FetchURL)
-	}
-}
+	gotURL, gotRemotes, gotTracking := RemoteInfo("", "main")
 
-func TestDetectRemotes_PushFetchMismatch(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available in PATH")
+	if gotURL != "" || gotRemotes != nil || gotTracking != "" {
+		t.Errorf("RemoteInfo(\"\") = (%q, %+v, %q), want zero values", gotURL, gotRemotes, gotTracking)
 	}
-	tmpDir := t.TempDir()
-	runGit(t, tmpDir, "init")
-	runGit(t, tmpDir, "remote", "add", "origin", "https://github.com/owner/repo.git")
-	runGit(t, tmpDir, "remote", "set-url", "--push", "origin", "git@github.com:owner/repo.git")
-
-	got, err := DetectRemotes(tmpDir)
-	if err != nil {
-		t.Fatalf("DetectRemotes error: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("expected 1 entry, got %+v", got)
-	}
-	if got[0].FetchURL != "https://github.com/owner/repo.git" {
-		t.Errorf("FetchURL = %q, want HTTPS", got[0].FetchURL)
-	}
-	if got[0].PushURL != "git@github.com:owner/repo.git" {
-		t.Errorf("PushURL = %q, want SSH", got[0].PushURL)
+	if got := calls(); len(got) != 0 {
+		t.Errorf("RemoteInfo(\"\") ran git: %v", got)
 	}
 }
 
@@ -648,6 +746,80 @@ func TestToGitHubURL(t *testing.T) {
 			got := ToGitHubURL(tt.gitURL)
 			if got != tt.want {
 				t.Errorf("ToGitHubURL(%q) = %q, want %q", tt.gitURL, got, tt.want)
+			}
+		})
+	}
+}
+
+// shimGitCalls puts a `git` wrapper first on PATH that logs each
+// invocation's arguments and execs the real git. The returned func returns
+// the calls logged since its previous call.
+func shimGitCalls(t *testing.T) func() []string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("PATH shim needs a POSIX shell")
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not available in PATH")
+	}
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "calls.log")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + logPath + "'\nexec '" + realGit + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0755); err != nil {
+		t.Fatalf("write git shim: %v", err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() []string {
+		t.Helper()
+		data, err := os.ReadFile(logPath)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatalf("read git call log: %v", err)
+		}
+		if err := os.WriteFile(logPath, nil, 0644); err != nil {
+			t.Fatalf("reset git call log: %v", err)
+		}
+		out := strings.TrimSuffix(string(data), "\n")
+		if out == "" {
+			return nil
+		}
+		return strings.Split(out, "\n")
+	}
+}
+
+// Spec (w1z1): each remote lookup checks "is cwd a git repo" exactly once.
+func TestRemoteLookupChecksGitRepoOnce(t *testing.T) {
+	isolateGitConfig(t)
+	calls := shimGitCalls(t)
+	repo := initGitRepoWithCommit(t)
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/acme/repo.git")
+	transcriptPath := filepath.Join(t.TempDir(), "test.jsonl")
+	line := `{"type":"user","gitBranch":"main","cwd":"` + repo + `"}` + "\n"
+	if err := os.WriteFile(transcriptPath, []byte(line), 0644); err != nil {
+		t.Fatalf("write transcript: %v", err)
+	}
+
+	lookups := []struct {
+		name string
+		run  func()
+	}{
+		{"RemoteInfo", func() { RemoteInfo(repo, "main") }},
+		{"DetectGitInfo", func() { _, _ = DetectGitInfo(repo) }},
+		{"ExtractGitInfoFromTranscript", func() { _, _ = ExtractGitInfoFromTranscript(transcriptPath) }},
+	}
+	for _, l := range lookups {
+		t.Run(l.name, func(t *testing.T) {
+			calls() // discard fixture setup and earlier lookups
+			l.run()
+			got := calls()
+			n := 0
+			for _, c := range got {
+				if c == "rev-parse --is-inside-work-tree" {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Errorf("%s ran `git rev-parse --is-inside-work-tree` %d times, want 1 (calls: %v)", l.name, n, got)
 			}
 		})
 	}

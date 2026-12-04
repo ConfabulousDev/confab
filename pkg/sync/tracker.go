@@ -35,7 +35,7 @@ type TrackedFile struct {
 	// via chunk.FirstLine == 1; no separate state field is required.
 	// Roots and descendants both carry this; only the engine's emission
 	// gate (FirstLine==1) determines when it goes on the wire.
-	CodexRollout *CodexRolloutMetadata
+	CodexRollout *provider.CodexRolloutMetadata
 }
 
 // Chunk represents a range of lines read from a file with extracted metadata
@@ -156,11 +156,23 @@ func (f *TrackedFile) SetCodexRollout(meta *provider.CodexRolloutMetadata) {
 	f.CodexRollout = meta
 }
 
-// RegisterCodexRollout is the provider.DescendantRegistrar entry point:
-// thin wrapper around AddCodexRollout that drops the *TrackedFile return
-// (kept on AddCodexRollout for in-package callers that want it).
-func (t *FileTracker) RegisterCodexRollout(path, fileName string, isRoot bool, meta provider.CodexRolloutMetadata) {
-	t.AddCodexRollout(path, fileName, isRoot, meta)
+// RegisterCodexRollout registers a Codex descendant rollout (at any depth)
+// as an agent sidechain under the root's backend session
+// (provider.DescendantRegistrar) — the same primitive Claude Code uses for
+// its `agent-*.jsonl` files — while the Codex thread tree is preserved
+// separately in the backend's `codex_rollouts` table via
+// meta.ParentThreadUUID. The root rollout is not registered here:
+// Codex.InitTranscript attaches its metadata to the transcript entry via
+// SetCodexRollout.
+//
+// Idempotent: a repeat call for a tracked fileName changes nothing (first
+// metadata wins), so the caller needs no separate "already added" set. A new
+// entry's position is seeded from the backend's (see newTracked).
+func (t *FileTracker) RegisterCodexRollout(path, fileName string, meta provider.CodexRolloutMetadata) {
+	if _, ok := t.files[fileName]; ok {
+		return
+	}
+	t.newTracked(path, fileName, provider.FileTypeAgent).CodexRollout = &meta
 }
 
 // SubagentsDir returns the <session>/subagents directory for this tracker.
@@ -268,9 +280,7 @@ func gitInfoFromClaudeMessage(file *TrackedFile, msg map[string]interface{}) *gi
 	}
 	info := &git.GitInfo{Branch: branch}
 	if cwd, _ := msg["cwd"].(string); cwd != "" {
-		info.RepoURL, _ = git.GetRepoURL(cwd)
-		info.Remotes, _ = git.DetectRemotes(cwd)
-		info.TrackingRemote = git.DetectTrackingRemote(cwd, branch)
+		info.RepoURL, info.Remotes, info.TrackingRemote = git.RemoteInfo(cwd, branch)
 	}
 	return info
 }
@@ -292,17 +302,16 @@ func gitInfoFromCodexSessionMeta(msg map[string]interface{}) *git.GitInfo {
 	if cwd == "" {
 		return nil
 	}
-	remotes, _ := git.DetectRemotes(cwd)
+	branch := git.DetectBranch(cwd)
+	repoURL, remotes, trackingRemote := git.RemoteInfo(cwd, branch)
 	if len(remotes) == 0 {
 		return nil
 	}
-	repoURL, _ := git.GetRepoURL(cwd)
-	branch := git.DetectBranch(cwd)
 	return &git.GitInfo{
 		RepoURL:        repoURL,
 		Remotes:        remotes,
 		Branch:         branch,
-		TrackingRemote: git.DetectTrackingRemote(cwd, branch),
+		TrackingRemote: trackingRemote,
 	}
 }
 
@@ -444,7 +453,7 @@ func (t *FileTracker) ReadChunk(file *TrackedFile, r *redactor.Redactor, maxByte
 				//   - Codex: the leading `session_meta` line (both root
 				//     transcripts and descendant agent files) whose
 				//     payload carries `cwd`.
-				// Both fan out to the same git.Detect* helpers so the
+				// Both fan out to the same git.RemoteInfo lookup so the
 				// wire shape stays identical across providers.
 				if gitInfo == nil {
 					gitInfo = gitInfoFromClaudeMessage(file, msg)
@@ -581,31 +590,4 @@ func (t *FileTracker) trackAgentFile(fileName string) *TrackedFile {
 func (t *FileTracker) GetTranscriptFile() *TrackedFile {
 	transcriptName := filepath.Base(t.transcriptPath)
 	return t.files[transcriptName]
-}
-
-// AddCodexRollout registers a Codex rollout file in the tracker.
-//
-// isRoot=true → file type "transcript" (the Codex root's primary rollout).
-// isRoot=false → file type "agent" (every descendant, at any depth).
-//
-// All descendants sync as sidechain files under the root's backend session
-// — the same primitive Claude Code uses for its `agent-*.jsonl` files —
-// while the Codex thread tree is preserved separately in the backend's
-// `codex_rollouts` table via `meta.ParentThreadUUID`.
-//
-// Idempotent: a second call for an already-tracked path returns the
-// existing TrackedFile without modifying it. The caller can use this to
-// avoid maintaining a separate "already added" set. A new entry's position
-// is seeded from the backend's (see newTracked).
-func (t *FileTracker) AddCodexRollout(path, fileName string, isRoot bool, meta CodexRolloutMetadata) *TrackedFile {
-	if existing, ok := t.files[fileName]; ok {
-		return existing
-	}
-	fileType := provider.FileTypeAgent
-	if isRoot {
-		fileType = provider.FileTypeTranscript
-	}
-	tracked := t.newTracked(path, fileName, fileType)
-	tracked.CodexRollout = &meta
-	return tracked
 }
