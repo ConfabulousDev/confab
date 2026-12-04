@@ -119,7 +119,7 @@ To add a provider, implement the interface and add its instance to the slice. Th
 
 - `NameClaudeCode`, `NameCodex`, `NameOpencode`, and `NameCursor` are the canonical wire values. Backend session uniqueness is `(user_id, provider, external_id)`.
 - `Get(name)` returns `ErrNoProvider` for empty input (no implicit `claude-code` default) and rejects unknown providers.
-- `ClaudeStateDirEnv` is duplicated between `pkg/config/paths.go` and `pkg/provider/claude.go` to break a circular import. The two MUST stay in sync; reviewers should catch any drift.
+- `ClaudeStateDirEnv` (`CONFAB_CLAUDE_DIR`) is defined only here, in `claude.go`.
 - `ClaudeCode` preserves existing Claude Code behavior, including `CONFAB_CLAUDE_DIR`.
 - Session-start parsing is normalized: `ParseSessionHook` returns `SessionStart` for every provider. Other hook readers (`ReadHookInput`, `ReadSessionHookInput`) return the provider's own typed struct (`types.ClaudeHookInput`, `types.CodexHookInput`, …).
 - `Codex.ExtractFirstUserMessageFromLines` only considers `event_msg.user_message` — the first `response_item.message[role=user]` line in a Codex rollout contains an `<environment_context>` wrapper, not the user's prompt, and must be skipped.

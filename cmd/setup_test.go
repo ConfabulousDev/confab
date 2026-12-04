@@ -25,7 +25,7 @@ import (
 func verifyHooksInstalled(t *testing.T) {
 	t.Helper()
 
-	settingsPath, err := config.GetSettingsPath()
+	settingsPath, err := provider.ClaudeCode{}.SettingsPath()
 	if err != nil {
 		t.Fatalf("failed to get settings path: %v", err)
 	}

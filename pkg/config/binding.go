@@ -125,17 +125,6 @@ func EnsureAuthenticatedFor(b Binding) (*UploadConfig, error) {
 	return cfg, nil
 }
 
-// HasBindings reports whether any non-default bindings exist for the provider.
-// Hook handlers use this as the no-bindings short-circuit: pure single-dir
-// users (no bindings) skip derivation entirely and take the default path.
-func HasBindings(provider string) (bool, error) {
-	cfg, err := GetUploadConfig()
-	if err != nil {
-		return false, err
-	}
-	return len(cfg.Bindings[provider]) > 0, nil
-}
-
 // BoundDirs returns the provider's bound config dirs (the canonical binding
 // keys), sorted. It does not include the default dir, which is stored in the
 // top-level fields rather than as a binding.

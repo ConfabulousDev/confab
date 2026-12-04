@@ -167,7 +167,7 @@ func claudeHookObjects(hooks []any, event string, i int) iter.Seq2[int, map[stri
 // In the entry for its matcher, a hook replaces the first hook confab owns or
 // is appended; with no such entry, a new one is appended. Confab hooks in
 // other entries are left alone.
-func installClaudeHooks(settings *config.ClaudeSettings, binPath string) error {
+func installClaudeHooks(settings *claudeSettings, binPath string) error {
 	owned := ownsClaudeHook(binPath)
 	for _, s := range claudeHooks {
 		eventHooks := settings.GetEventHooks(s.event)
@@ -210,7 +210,7 @@ func installHookFor(eventHooks []any, event string, m claudeMatcher, hook map[st
 // claudeHooks covers. Entries it empties are dropped, and so is an event (and
 // the "hooks" object) left empty. Everything else, including entries that
 // were already empty and anything that is not an object, stays as it was.
-func uninstallClaudeHooks(settings *config.ClaudeSettings, binPath string) error {
+func uninstallClaudeHooks(settings *claudeSettings, binPath string) error {
 	owned := ownsClaudeHook(binPath)
 	isOwned := func(raw any) bool {
 		hook, ok := raw.(map[string]any)
@@ -252,7 +252,7 @@ func uninstallClaudeHooks(settings *config.ClaudeSettings, binPath string) error
 
 // claudeHooksInstalled reports whether every (event, matcher) pair in
 // claudeHooks carries confab's hook for that event.
-func claudeHooksInstalled(settings *config.ClaudeSettings) bool {
+func claudeHooksInstalled(settings *claudeSettings) bool {
 	for _, s := range claudeHooks {
 		for _, m := range s.matchers {
 			if !hookInstalledFor(settings.GetEventHooks(s.event), s, m) {
@@ -299,12 +299,12 @@ func UninstallClaudeHooks(settingsPath string) (string, error) {
 
 // updateClaudeHooks applies edit, with this binary's path, to the settings at
 // settingsPath as one atomic update.
-func updateClaudeHooks(settingsPath string, edit func(*config.ClaudeSettings, string) error) (string, error) {
+func updateClaudeHooks(settingsPath string, edit func(*claudeSettings, string) error) (string, error) {
 	binPath, err := BinaryPath()
 	if err != nil {
 		return "", fmt.Errorf("failed to get binary path: %w", err)
 	}
-	if err := config.AtomicUpdateSettingsAt(settingsPath, func(settings *config.ClaudeSettings) error {
+	if err := atomicUpdateClaudeSettings(settingsPath, func(settings *claudeSettings) error {
 		return edit(settings, binPath)
 	}); err != nil {
 		return "", err
@@ -318,7 +318,7 @@ func updateClaudeHooks(settingsPath string, edit func(*config.ClaudeSettings, st
 // GitHub MCP entry) reads as not installed, so `confab setup` completes it.
 // A missing file reads as not installed.
 func IsClaudeHooksInstalled(settingsPath string) (bool, error) {
-	settings, err := config.ReadSettingsAt(settingsPath)
+	settings, err := readClaudeSettings(settingsPath)
 	if err != nil {
 		return false, fmt.Errorf("failed to read settings: %w", err)
 	}

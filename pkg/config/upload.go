@@ -2,7 +2,9 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -117,18 +119,13 @@ func GetUploadConfig() (*UploadConfig, error) {
 		return nil, err
 	}
 
-	// Return default config if file doesn't exist
-	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		return &UploadConfig{
-			BackendURL: "",
-			APIKey:     "",
-		}, nil
-	}
-
-	// Read and parse config file
-	data, err := os.ReadFile(configPath)
+	data, exists, err := ReadFileIfExists(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read confab config (%s): %w", configPath, err)
+	}
+	// Return default config if file doesn't exist
+	if !exists {
+		return &UploadConfig{}, nil
 	}
 
 	var config UploadConfig
@@ -170,6 +167,21 @@ func SaveUploadConfig(config *UploadConfig) error {
 		return fmt.Errorf("failed to write config: %w", err)
 	}
 	return nil
+}
+
+// ReadFileIfExists reads path. A missing file is not an error: it returns
+// exists = false. Any other failure (permissions, a directory at path, a
+// regular file where a parent dir should be) is returned as is, so callers
+// never mistake an unreadable file for an absent one.
+func ReadFileIfExists(path string) (data []byte, exists bool, err error) {
+	data, err = os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return data, true, nil
 }
 
 // WriteFileAtomic writes data to path via a temp file in the same directory

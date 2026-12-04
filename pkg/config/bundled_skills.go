@@ -22,16 +22,15 @@ const (
 // bundledSkill pairs a skill's installed SKILL.md stub with the full
 // instructions (payload) that `confab skills show <name>` prints.
 type bundledSkill struct {
+	name    string
 	stub    *template.Template
 	payload *template.Template
 }
 
-var bundledSkills = map[string]bundledSkill{
-	retroSkillName: {stub: retroStub, payload: retroPayload},
+// bundledSkills is the one registry of shipped skills, in install order.
+var bundledSkills = []bundledSkill{
+	{name: retroSkillName, stub: retroStub, payload: retroPayload},
 }
-
-// bundledSkillNames lists the shipped skills in install order.
-var bundledSkillNames = []string{retroSkillName}
 
 // skillTarget is what a bundled skill's stub and payload are rendered for.
 // ConfigDir is the canonical config dir whose backend binding the skill's
@@ -77,7 +76,11 @@ func (t skillTarget) RawGlob() string {
 
 // BundledSkillNames returns the shipped skill names in install order.
 func BundledSkillNames() []string {
-	return append([]string(nil), bundledSkillNames...)
+	names := make([]string, len(bundledSkills))
+	for i, skill := range bundledSkills {
+		names[i] = skill.name
+	}
+	return names
 }
 
 // SkillPath returns the provider-local SKILL.md path for name.
@@ -86,11 +89,12 @@ func SkillPath(stateDir, name string) string {
 }
 
 func lookupBundledSkill(name string) (bundledSkill, error) {
-	skill, ok := bundledSkills[name]
-	if !ok {
-		return bundledSkill{}, fmt.Errorf("unknown bundled skill %q (available: %s)", name, strings.Join(bundledSkillNames, ", "))
+	for _, skill := range bundledSkills {
+		if skill.name == name {
+			return skill, nil
+		}
 	}
-	return skill, nil
+	return bundledSkill{}, fmt.Errorf("unknown bundled skill %q (available: %s)", name, strings.Join(BundledSkillNames(), ", "))
 }
 
 // renderSkillTemplate renders one of skill name's templates for providerName,
@@ -140,22 +144,22 @@ func BundledSkillPayload(providerName, configDir, stateDir, name string) (string
 // InstallBundledSkills installs every shipped skill into stateDir. It is
 // idempotent: a skill already holding the current stub is left untouched.
 func InstallBundledSkills(stateDir, providerName string) error {
-	for _, name := range bundledSkillNames {
-		if err := InstallBundledSkill(stateDir, providerName, name); err != nil {
+	for _, skill := range bundledSkills {
+		if err := installBundledSkill(stateDir, providerName, skill.name); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// InstallBundledSkill writes one shipped skill's stub to stateDir. A
+// installBundledSkill writes one shipped skill's stub to stateDir. A
 // claude-code stub bakes stateDir in as --config-dir, so the skill targets the
 // backend bound to the dir it was installed into (kata jpdh). A file that
 // already holds the stub is left untouched (no write, no backup). A file that
 // differs is backed up to SKILL.md.bak, replacing any earlier backup, before
 // it is overwritten; if the backup write fails, the install aborts rather than
 // overwriting user content.
-func InstallBundledSkill(stateDir, providerName, name string) error {
+func installBundledSkill(stateDir, providerName, name string) error {
 	configDir := ""
 	if providerName == SkillProviderClaude {
 		configDir = stateDir
@@ -184,15 +188,17 @@ func InstallBundledSkill(stateDir, providerName, name string) error {
 
 // UninstallBundledSkills removes every shipped skill directory from stateDir.
 func UninstallBundledSkills(stateDir string) error {
-	for _, name := range bundledSkillNames {
-		if err := UninstallBundledSkill(stateDir, name); err != nil {
+	for _, skill := range bundledSkills {
+		if err := uninstallBundledSkill(stateDir, skill.name); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func UninstallBundledSkill(stateDir, name string) error {
+// uninstallBundledSkill removes one shipped skill's directory from stateDir;
+// a skill that is not installed is not an error.
+func uninstallBundledSkill(stateDir, name string) error {
 	dir := filepath.Dir(SkillPath(stateDir, name))
 	if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
 		return err

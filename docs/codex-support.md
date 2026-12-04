@@ -50,7 +50,7 @@ Open rollout TODOs:
 
 - [ ] Run an end-to-end manual QA cycle against a real `confab-web` backend with `confab setup --provider codex`, Codex hooks, daemon sync, and web transcript viewing.
 - [x] Update public/user-facing docs for advertised Codex support.
-- [x] Clean up compatibility shims after provider ownership is stable: `pkg/discovery` has been removed; `pkg/config/paths.go` keeps only the real `ClaudeStateDirEnv` constant + `GetClaudeStateDir`.
+- [x] Clean up compatibility shims after provider ownership is stable: `pkg/discovery` has been removed; `pkg/config/paths.go` no longer holds any Claude path helper (`CONFAB_CLAUDE_DIR` is `provider.ClaudeStateDirEnv`; kata x0jh).
 
 ## Later Checkpoints
 
@@ -63,7 +63,7 @@ Open rollout TODOs:
 
 - Provider work started as concrete Claude extraction, not a premature multi-provider abstraction.
 - Hook payload formats are provider-specific. Do not introduce a generic normalized hook input until Codex requirements are confirmed.
-- `ClaudeSettings` remains Claude-specific because it wraps `~/.claude/settings.json`.
+- The Claude settings wrapper (`claudeSettings`, now in `pkg/hookconfig`) remains Claude-specific because it wraps `~/.claude/settings.json`.
 - Parent PID monitoring is provider-owned. Codex uses it for shutdown because `Stop` fires too often for daemon lifecycle.
 - `/retro` installs for both Claude Code and Codex.
 - Public docs advertise Codex support.
@@ -105,7 +105,7 @@ Possible future backend shape for richer subagent modeling:
 Earlier checkpoints kept a `pkg/discovery` package and several `pkg/config/paths.go` forwarders to `provider.ClaudeCode{}` so the provider-extraction diffs stayed focused. Those shims are gone:
 
 - `pkg/discovery` was removed entirely; hook parsing and session scanning now live on the provider types (`pkg/provider/claude*.go`, `pkg/provider/codex*.go`).
-- `pkg/config/paths.go` keeps only the real `ClaudeStateDirEnv` constant (mirrored from `pkg/provider/claude.go`, must stay in sync) and `GetClaudeStateDir` for legacy Claude helper wrappers. Provider clients own skill layout and pass their state directories into `pkg/config`'s bundled-skill installer. The previously-forwarded `GetProjectsDir` / `GetClaudeSettingsPath` are gone — call `provider.ClaudeCode{}` directly.
+- `pkg/config/paths.go` no longer has any Claude path helper: the `ClaudeStateDirEnv` mirror and `GetClaudeStateDir` were removed with the test-only settings wrappers (kata x0jh); `CONFAB_CLAUDE_DIR` lives only in `pkg/provider/claude.go`. Provider clients own skill layout and pass their state directories into `pkg/config`'s bundled-skill installer. The previously-forwarded `GetProjectsDir` / `GetClaudeSettingsPath` are gone — call `provider.ClaudeCode{}` directly.
 
 ## Risks
 

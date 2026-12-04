@@ -171,8 +171,8 @@ func configDirForHook(providerName, transcriptPath string) string {
 	if providerName != provider.NameClaudeCode || transcriptPath == "" {
 		return ""
 	}
-	has, err := config.HasBindings(provider.NameClaudeCode)
-	if err != nil || !has {
+	bound, err := config.BoundDirs(provider.NameClaudeCode)
+	if err != nil || len(bound) == 0 {
 		return ""
 	}
 	dir, err := provider.ClaudeCode{}.ConfigDirFromTranscript(transcriptPath)

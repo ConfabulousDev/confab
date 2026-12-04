@@ -93,8 +93,8 @@ func assertSkillIsStub(t *testing.T, stateDir, providerName string) {
 	if err != nil {
 		t.Fatalf("SessionStart must install the %s skill in %s: %v", providerName, stateDir, err)
 	}
-	if err := config.InstallBundledSkill(stateDir, providerName, "retro"); err != nil {
-		t.Fatalf("InstallBundledSkill: %v", err)
+	if err := config.InstallBundledSkills(stateDir, providerName); err != nil {
+		t.Fatalf("InstallBundledSkills: %v", err)
 	}
 	if again, err := os.ReadFile(path); err != nil || string(again) != string(got) {
 		t.Errorf("SessionStart must write the current %s stub; got:\n%s\nwant:\n%s", providerName, got, again)

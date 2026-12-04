@@ -127,9 +127,12 @@ func hasConfabCommand(groups []codexHookGroup) bool {
 // as "not installed" so `confab setup` installs the missing events and
 // transparently upgrades them.
 func IsCodexHooksInstalled(configPath string) (bool, error) {
-	data, exists, err := readCodexConfig(configPath)
-	if err != nil || !exists {
-		return false, err
+	data, exists, err := config.ReadFileIfExists(configPath)
+	if err != nil {
+		return false, fmt.Errorf("failed to read Codex config: %w", err)
+	}
+	if !exists {
+		return false, nil
 	}
 	return codexHooksInstalledIn(data)
 }
