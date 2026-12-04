@@ -95,7 +95,7 @@ type TranscriptRegistrar interface {
 // IsTracked + RegisterCodexRollout.
 type DescendantRegistrar interface {
 	IsTracked(fileName string) bool
-	RegisterCodexRollout(path, fileName string, isRoot bool, meta CodexRolloutMetadata)
+	RegisterCodexRollout(path, fileName string, meta CodexRolloutMetadata)
 }
 
 // FileType* are the sync file_type values the backend recognizes for a

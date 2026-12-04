@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ConfabulousDev/confab/pkg/config"
+	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/ConfabulousDev/confab/pkg/redactor"
 )
 
@@ -154,10 +155,10 @@ func TestFileTracker_RegistrationSeedsFromBackendPositions(t *testing.T) {
 		assertSeeded(t, ft, "agent-new.jsonl", 0)
 	})
 
-	t.Run("AddCodexRollout", func(t *testing.T) {
+	t.Run("RegisterCodexRollout", func(t *testing.T) {
 		ft, dir := newTracker(t)
-		ft.AddCodexRollout(filepath.Join(dir, "x.jsonl"), "agent-x.jsonl", false, CodexRolloutMetadata{ThreadUUID: "x"})
-		ft.AddCodexRollout(filepath.Join(dir, "n.jsonl"), "agent-new.jsonl", false, CodexRolloutMetadata{ThreadUUID: "n"})
+		ft.RegisterCodexRollout(filepath.Join(dir, "x.jsonl"), "agent-x.jsonl", provider.CodexRolloutMetadata{ThreadUUID: "x"})
+		ft.RegisterCodexRollout(filepath.Join(dir, "n.jsonl"), "agent-new.jsonl", provider.CodexRolloutMetadata{ThreadUUID: "n"})
 		assertSeeded(t, ft, "agent-x.jsonl", 3)
 		assertSeeded(t, ft, "agent-new.jsonl", 0)
 	})
@@ -189,15 +190,16 @@ func TestFileTracker_InitFromBackendState_RefreshUpdatesInPlace(t *testing.T) {
 	ft.InitFromBackendState(map[string]FileState{"transcript.jsonl": {LastSyncedLine: 1}})
 
 	childPath := filepath.Join(tmpDir, "2026", "rollout-child.jsonl")
-	meta := CodexRolloutMetadata{ThreadUUID: "child", ParentThreadUUID: "root"}
-	child := ft.AddCodexRollout(childPath, "rollout-child.jsonl", false, meta)
+	ft.RegisterCodexRollout(childPath, "rollout-child.jsonl", provider.CodexRolloutMetadata{ThreadUUID: "child", ParentThreadUUID: "root"})
+	child := ft.files["rollout-child.jsonl"]
 	child.LastSyncedLine = 5
 	child.ByteOffset = 500
 	transcript := ft.GetTranscriptFile()
 	transcript.ByteOffset = 77
-	transcriptMeta := &CodexRolloutMetadata{ThreadUUID: "root"}
+	transcriptMeta := &provider.CodexRolloutMetadata{ThreadUUID: "root"}
 	transcript.CodexRollout = transcriptMeta
-	untouched := ft.AddCodexRollout(filepath.Join(tmpDir, "other.jsonl"), "other.jsonl", false, CodexRolloutMetadata{})
+	ft.RegisterCodexRollout(filepath.Join(tmpDir, "other.jsonl"), "other.jsonl", provider.CodexRolloutMetadata{})
+	untouched := ft.files["other.jsonl"]
 	untouched.LastSyncedLine = 4
 	untouched.ByteOffset = 40
 
@@ -592,6 +594,7 @@ func TestFileTracker_ReadChunk_CodexSessionMeta_ExtractsGitInfo(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available in PATH")
 	}
+	isolateGitConfigForTracker(t)
 
 	// Real git repo with two remotes + tracking config — all four CF-494
 	// resolver inputs must show up on the resulting chunk.
@@ -643,6 +646,7 @@ func TestFileTracker_ReadChunk_CodexSessionMeta_AgentFile_ExtractsGitInfo(t *tes
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available in PATH")
 	}
+	isolateGitConfigForTracker(t)
 
 	repoDir := t.TempDir()
 	runGitInTracker(t, repoDir, "init")
@@ -1501,76 +1505,85 @@ func TestFileTracker_ReadChunk_ByteLimitRespectsLineNumber(t *testing.T) {
 // Codex rollout tracking (CF-387)
 // ============================================================================
 
-func TestFileTracker_AddCodexRollout_RootAsTranscriptType(t *testing.T) {
+// Spec: a registered Codex descendant rollout is tracked as an agent
+// sidechain under the given backend name and local path, carrying its
+// rollout metadata for the first chunk.
+func TestFileTracker_RegisterCodexRollout_TracksAgentWithMetadata(t *testing.T) {
 	tr := NewFileTracker("/irrelevant.jsonl")
-	meta := CodexRolloutMetadata{
-		ThreadUUID:  "root-uuid",
-		RolloutPath: "/codex/sessions/.../rollout-root.jsonl",
-	}
-	got := tr.AddCodexRollout("/codex/sessions/.../rollout-root.jsonl", "rollout-root.jsonl", true, meta)
-	if got.Type != "transcript" {
-		t.Errorf("Type = %q, want transcript (isRoot=true)", got.Type)
-	}
-	if got.Name != "rollout-root.jsonl" {
-		t.Errorf("Name = %q, want rollout-root.jsonl", got.Name)
-	}
-	if got.CodexRollout == nil || got.CodexRollout.ThreadUUID != "root-uuid" {
-		t.Errorf("CodexRollout not preserved on tracked file: %+v", got.CodexRollout)
-	}
-}
-
-func TestFileTracker_AddCodexRollout_ChildAsAgentType(t *testing.T) {
-	tr := NewFileTracker("/irrelevant.jsonl")
-	meta := CodexRolloutMetadata{
+	meta := provider.CodexRolloutMetadata{
 		ThreadUUID:       "child-uuid",
 		ParentThreadUUID: "root-uuid",
 		RolloutPath:      "/codex/sessions/.../rollout-child.jsonl",
 		AgentRole:        "planner",
 	}
-	got := tr.AddCodexRollout("/codex/sessions/.../rollout-child.jsonl", "rollout-child.jsonl", false, meta)
-	if got.Type != "agent" {
-		t.Errorf("Type = %q, want agent (isRoot=false)", got.Type)
+	tr.RegisterCodexRollout("/codex/sessions/.../rollout-child.jsonl", "rollout-child.jsonl", meta)
+
+	got, ok := tr.files["rollout-child.jsonl"]
+	if !ok {
+		t.Fatal("rollout-child.jsonl not tracked after RegisterCodexRollout")
 	}
-	if got.CodexRollout.ParentThreadUUID != "root-uuid" {
-		t.Errorf("ParentThreadUUID = %q, want root-uuid", got.CodexRollout.ParentThreadUUID)
+	if got.Type != provider.FileTypeAgent {
+		t.Errorf("Type = %q, want agent", got.Type)
 	}
-	if got.CodexRollout.AgentRole != "planner" {
-		t.Errorf("AgentRole = %q, want planner", got.CodexRollout.AgentRole)
+	if got.Name != "rollout-child.jsonl" {
+		t.Errorf("Name = %q, want rollout-child.jsonl", got.Name)
+	}
+	if got.Path != "/codex/sessions/.../rollout-child.jsonl" {
+		t.Errorf("Path = %q, want the rollout path", got.Path)
+	}
+	if got.CodexRollout == nil || *got.CodexRollout != meta {
+		t.Errorf("CodexRollout = %+v, want %+v", got.CodexRollout, meta)
 	}
 }
 
-func TestFileTracker_AddCodexRollout_IdempotentOnRepeatedAdd_SamePath(t *testing.T) {
+// Spec: registering an already-tracked name changes nothing; the first
+// metadata wins and the *TrackedFile is kept.
+func TestFileTracker_RegisterCodexRollout_IdempotentOnRepeat(t *testing.T) {
 	tr := NewFileTracker("/irrelevant.jsonl")
-	meta := CodexRolloutMetadata{ThreadUUID: "x", RolloutPath: "/path.jsonl"}
-	first := tr.AddCodexRollout("/path.jsonl", "path.jsonl", true, meta)
-	// Pretend the second call has different (wrong) metadata — first call should win.
-	wrongMeta := CodexRolloutMetadata{ThreadUUID: "y", RolloutPath: "/path.jsonl"}
-	second := tr.AddCodexRollout("/path.jsonl", "path.jsonl", false, wrongMeta)
-	if first != second {
-		t.Errorf("second AddCodexRollout returned a different *TrackedFile; expected idempotent")
+	tr.RegisterCodexRollout("/path.jsonl", "path.jsonl", provider.CodexRolloutMetadata{ThreadUUID: "x", RolloutPath: "/path.jsonl"})
+	first := tr.files["path.jsonl"]
+
+	tr.RegisterCodexRollout("/other.jsonl", "path.jsonl", provider.CodexRolloutMetadata{ThreadUUID: "y", RolloutPath: "/other.jsonl"})
+
+	if second := tr.files["path.jsonl"]; second != first {
+		t.Error("repeat RegisterCodexRollout replaced the *TrackedFile; expected a no-op")
 	}
-	if second.CodexRollout.ThreadUUID != "x" {
-		t.Errorf("metadata mutated on second call: got %q, want x", second.CodexRollout.ThreadUUID)
+	if first.CodexRollout.ThreadUUID != "x" || first.Path != "/path.jsonl" {
+		t.Errorf("repeat call mutated the entry: Path=%q ThreadUUID=%q, want /path.jsonl, x", first.Path, first.CodexRollout.ThreadUUID)
 	}
 	if got := len(tr.GetTrackedFiles()); got != 1 {
 		t.Errorf("tracked files = %d, want 1", got)
 	}
 }
 
-func TestFileTracker_AddCodexRollout_DistinctPaths_AddsBoth(t *testing.T) {
+// Spec: a repeat call for a name the transcript already holds leaves the
+// transcript entry untouched (no Codex metadata, still type transcript).
+func TestFileTracker_RegisterCodexRollout_LeavesTrackedTranscriptAlone(t *testing.T) {
+	tr := NewFileTracker("/sessions/rollout-root.jsonl")
+	tr.InitFromBackendState(map[string]FileState{})
+
+	tr.RegisterCodexRollout("/elsewhere/rollout-root.jsonl", "rollout-root.jsonl", provider.CodexRolloutMetadata{ThreadUUID: "root"})
+
+	got := tr.GetTranscriptFile()
+	if got.Type != provider.FileTypeTranscript || got.Path != "/sessions/rollout-root.jsonl" || got.CodexRollout != nil {
+		t.Errorf("transcript entry changed: Type=%q Path=%q CodexRollout=%+v", got.Type, got.Path, got.CodexRollout)
+	}
+}
+
+func TestFileTracker_RegisterCodexRollout_DistinctNames_AddsBoth(t *testing.T) {
 	tr := NewFileTracker("/irrelevant.jsonl")
-	tr.AddCodexRollout("/a.jsonl", "a.jsonl", true, CodexRolloutMetadata{ThreadUUID: "a", RolloutPath: "/a.jsonl"})
-	tr.AddCodexRollout("/b.jsonl", "b.jsonl", false, CodexRolloutMetadata{ThreadUUID: "b", RolloutPath: "/b.jsonl", ParentThreadUUID: "a"})
+	tr.RegisterCodexRollout("/a.jsonl", "a.jsonl", provider.CodexRolloutMetadata{ThreadUUID: "a", RolloutPath: "/a.jsonl"})
+	tr.RegisterCodexRollout("/b.jsonl", "b.jsonl", provider.CodexRolloutMetadata{ThreadUUID: "b", RolloutPath: "/b.jsonl", ParentThreadUUID: "a"})
 	if got := len(tr.GetTrackedFiles()); got != 2 {
 		t.Errorf("tracked files = %d, want 2", got)
 	}
 }
 
-// Codex descendant-discovery tests migrated to pkg/provider/codex_dispatch_test.go
-// as part of CF-397 (engine became provider-agnostic; the discovery method
-// moved from FileTracker to provider.Codex). FileTracker now exposes only
-// generic primitives (IsTracked, AddCodexRollout, RegisterCodexRollout);
-// the dispatch-through-stub tests live with their implementation.
+// Codex descendant-discovery tests live in pkg/provider/codex_dispatch_test.go
+// (CF-397: the engine is provider-agnostic and discovery belongs to
+// provider.Codex). FileTracker exposes only the generic primitives
+// (IsTracked, RegisterCodexRollout); the dispatch-through-stub tests live
+// with their implementation.
 
 // ---- Workflow file registration (CF-533) ----
 

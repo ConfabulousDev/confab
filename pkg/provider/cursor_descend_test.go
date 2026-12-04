@@ -33,7 +33,7 @@ type sidechainCall struct {
 
 func (f *fakeCursorRegistrar) IsTracked(name string) bool { return f.tracked[name] }
 
-func (f *fakeCursorRegistrar) RegisterCodexRollout(string, string, bool, CodexRolloutMetadata) {}
+func (f *fakeCursorRegistrar) RegisterCodexRollout(string, string, CodexRolloutMetadata) {}
 
 func (f *fakeCursorRegistrar) SubagentsDir() string { return f.subagentsDir }
 
@@ -224,5 +224,5 @@ func TestCursorDiscoverDescendants_PlainRegistrarNoOps(t *testing.T) {
 type plainDescendantRegistrar struct{}
 
 func (plainDescendantRegistrar) IsTracked(string) bool { return false }
-func (plainDescendantRegistrar) RegisterCodexRollout(string, string, bool, CodexRolloutMetadata) {
+func (plainDescendantRegistrar) RegisterCodexRollout(string, string, CodexRolloutMetadata) {
 }

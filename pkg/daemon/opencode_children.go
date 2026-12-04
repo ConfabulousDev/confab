@@ -67,7 +67,7 @@ func (r *opencodeRegistrar) IsTracked(fileName string) bool {
 // RegisterCodexRollout is required by DescendantRegistrar but never
 // invoked for OpenCode (only Codex's DiscoverDescendants calls it).
 // Implemented as a no-op for interface satisfaction.
-func (r *opencodeRegistrar) RegisterCodexRollout(string, string, bool, provider.CodexRolloutMetadata) {
+func (r *opencodeRegistrar) RegisterCodexRollout(string, string, provider.CodexRolloutMetadata) {
 }
 
 // RegisterOpencodeChild materializes the child (CF-538) and, once its file

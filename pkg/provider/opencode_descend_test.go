@@ -32,7 +32,7 @@ func (f *fakeOpencodeRegistrar) IsTracked(fileName string) bool {
 	return f.trackedNames[fileName]
 }
 
-func (f *fakeOpencodeRegistrar) RegisterCodexRollout(string, string, bool, CodexRolloutMetadata) {
+func (f *fakeOpencodeRegistrar) RegisterCodexRollout(string, string, CodexRolloutMetadata) {
 	// no-op; OpenCode never calls this on its own registrar
 }
 
@@ -163,5 +163,5 @@ func TestOpencodeDiscoverDescendantsPlainRegistrarLogsAndNoOps(t *testing.T) {
 // extension). Used by TestOpencodeDiscoverDescendantsPlainRegistrarLogsAndNoOps.
 type bareRegistrar struct{}
 
-func (*bareRegistrar) IsTracked(string) bool                                           { return false }
-func (*bareRegistrar) RegisterCodexRollout(string, string, bool, CodexRolloutMetadata) {}
+func (*bareRegistrar) IsTracked(string) bool                                     { return false }
+func (*bareRegistrar) RegisterCodexRollout(string, string, CodexRolloutMetadata) {}

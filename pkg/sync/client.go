@@ -67,10 +67,10 @@ type ChunkRequest struct {
 
 // ChunkMetadata contains metadata sent to the backend with a chunk
 type ChunkMetadata struct {
-	GitInfo          *git.GitInfo          `json:"git_info,omitempty"`
-	Summary          string                `json:"summary,omitempty"`
-	FirstUserMessage string                `json:"first_user_message,omitempty"`
-	CodexRollout     *CodexRolloutMetadata `json:"codex_rollout,omitempty"`
+	GitInfo          *git.GitInfo                   `json:"git_info,omitempty"`
+	Summary          string                         `json:"summary,omitempty"`
+	FirstUserMessage string                         `json:"first_user_message,omitempty"`
+	CodexRollout     *provider.CodexRolloutMetadata `json:"codex_rollout,omitempty"`
 
 	// LatestMessageAt carries an explicit session timestamp for providers
 	// whose transcript lines have no per-line timestamp (Cursor). The backend
@@ -88,13 +88,6 @@ type ChunkMetadata struct {
 	// a confab-web migration), so it is currently forward-looking/inert.
 	Model string `json:"model,omitempty"`
 }
-
-// CodexRolloutMetadata is the per-rollout metadata transmitted on the FIRST
-// chunk of a Codex rollout. The canonical definition lives in pkg/provider
-// so the Codex implementation can construct one without an import cycle;
-// pkg/sync re-exports it here as an alias so existing call sites that
-// reference sync.CodexRolloutMetadata keep working. Wire format unchanged.
-type CodexRolloutMetadata = provider.CodexRolloutMetadata
 
 // ChunkResponse is the response for POST /api/v1/sync/chunk
 type ChunkResponse struct {

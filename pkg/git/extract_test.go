@@ -1,7 +1,9 @@
 package git
 
 import (
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -197,5 +199,38 @@ func TestExtractGitInfoFromTranscript_LargeLine(t *testing.T) {
 
 	if gitInfo.Branch != "main" {
 		t.Errorf("Expected branch 'main', got '%s'", gitInfo.Branch)
+	}
+}
+
+// Spec (w1z1): when the transcript's cwd is a live repo, the extracted info
+// adds origin's URL, every remote, and the transcript branch's tracking
+// remote to the transcript's own branch.
+func TestExtractGitInfoFromTranscript_RepoCwdFillsRemoteInfo(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available in PATH")
+	}
+	isolateGitConfig(t)
+	repo := initGitRepoWithCommit(t)
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/acme/repo.git")
+	runGit(t, repo, "remote", "add", "upstream", "https://github.com/upstream-org/repo.git")
+	runGit(t, repo, "config", "branch.main.remote", "upstream")
+
+	transcriptPath := filepath.Join(t.TempDir(), "test.jsonl")
+	line, _ := json.Marshal(map[string]any{"type": "user", "cwd": repo, "gitBranch": "main"})
+	if err := os.WriteFile(transcriptPath, append(line, '\n'), 0644); err != nil {
+		t.Fatalf("write transcript: %v", err)
+	}
+
+	gitInfo, err := ExtractGitInfoFromTranscript(transcriptPath)
+	if err != nil {
+		t.Fatalf("ExtractGitInfoFromTranscript: %v", err)
+	}
+	got, _ := json.Marshal(gitInfo)
+	want := `{"repo_url":"https://github.com/acme/repo.git","branch":"main","is_dirty":false,"remotes":[` +
+		`{"name":"origin","fetch_url":"https://github.com/acme/repo.git","push_url":"https://github.com/acme/repo.git"},` +
+		`{"name":"upstream","fetch_url":"https://github.com/upstream-org/repo.git","push_url":"https://github.com/upstream-org/repo.git"}],` +
+		`"tracking_remote":"upstream"}`
+	if string(got) != want {
+		t.Errorf("git info =\n  %s\nwant\n  %s", got, want)
 	}
 }

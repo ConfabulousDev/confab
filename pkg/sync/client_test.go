@@ -11,6 +11,7 @@ import (
 
 	"github.com/ConfabulousDev/confab/pkg/config"
 	pkghttp "github.com/ConfabulousDev/confab/pkg/http"
+	"github.com/ConfabulousDev/confab/pkg/provider"
 )
 
 func TestClient_LinkGitHub_Success(t *testing.T) {
@@ -407,7 +408,7 @@ func TestCapabilities_MalformedBodyIsError(t *testing.T) {
 
 func TestChunkMetadata_CodexRollout_JSONMarshal_IncludedWhenSet(t *testing.T) {
 	meta := &ChunkMetadata{
-		CodexRollout: &CodexRolloutMetadata{
+		CodexRollout: &provider.CodexRolloutMetadata{
 			ThreadUUID:       "abc-uuid",
 			ParentThreadUUID: "root-uuid",
 			RolloutPath:      "/codex/sessions/2026/01/01/rollout-abc.jsonl",
@@ -460,7 +461,7 @@ func TestChunkMetadata_CodexRollout_JSONMarshal_OmittedWhenNil(t *testing.T) {
 func TestChunkMetadata_CodexRollout_JSONMarshal_OmitsEmptyOptionalStringFields(t *testing.T) {
 	// Only required fields set; optional fields should be elided.
 	meta := &ChunkMetadata{
-		CodexRollout: &CodexRolloutMetadata{
+		CodexRollout: &provider.CodexRolloutMetadata{
 			ThreadUUID:  "root-uuid",
 			RolloutPath: "/codex/sessions/2026/01/01/rollout-root.jsonl",
 		},
@@ -493,7 +494,7 @@ func TestChunkMetadata_CodexRollout_JSONMarshal_OmitsEmptyOptionalStringFields(t
 
 func TestChunkMetadata_CodexRollout_JSONUnmarshal_RoundTrips(t *testing.T) {
 	original := &ChunkMetadata{
-		CodexRollout: &CodexRolloutMetadata{
+		CodexRollout: &provider.CodexRolloutMetadata{
 			ThreadUUID:       "abc",
 			ParentThreadUUID: "root",
 			RolloutPath:      "/codex/rollout-abc.jsonl",

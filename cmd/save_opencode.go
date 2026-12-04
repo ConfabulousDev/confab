@@ -44,7 +44,7 @@ func (r *opencodeOfflineRegistrar) IsTracked(fileName string) bool {
 
 // RegisterCodexRollout is required by DescendantRegistrar but never invoked for
 // OpenCode. No-op for interface satisfaction (mirrors the daemon registrar).
-func (r *opencodeOfflineRegistrar) RegisterCodexRollout(string, string, bool, provider.CodexRolloutMetadata) {
+func (r *opencodeOfflineRegistrar) RegisterCodexRollout(string, string, provider.CodexRolloutMetadata) {
 }
 
 // RegisterOpencodeChild materializes the child session to its nested local path

@@ -19,7 +19,6 @@ type stubRegistrar struct {
 type registeredCall struct {
 	path     string
 	fileName string
-	isRoot   bool
 	meta     provider.CodexRolloutMetadata
 }
 
@@ -29,11 +28,10 @@ func newStubRegistrar() *stubRegistrar {
 
 func (s *stubRegistrar) IsTracked(fileName string) bool { return s.tracked[fileName] }
 
-func (s *stubRegistrar) RegisterCodexRollout(path, fileName string, isRoot bool, meta provider.CodexRolloutMetadata) {
+func (s *stubRegistrar) RegisterCodexRollout(path, fileName string, meta provider.CodexRolloutMetadata) {
 	s.registered = append(s.registered, registeredCall{
 		path:     path,
 		fileName: fileName,
-		isRoot:   isRoot,
 		meta:     meta,
 	})
 	s.tracked[fileName] = true
@@ -71,9 +69,6 @@ func TestCodex_DiscoverDescendants_HappyPath_TwoChildren(t *testing.T) {
 	paths := map[string]bool{}
 	for _, r := range reg.registered {
 		paths[r.path] = true
-		if r.isRoot {
-			t.Errorf("registered %s as root, want isRoot=false (descendants are agents)", r.fileName)
-		}
 		if r.meta.ParentThreadUUID != root.ThreadUUID() {
 			t.Errorf("registered %s parent = %q, want %q", r.fileName, r.meta.ParentThreadUUID, root.ThreadUUID())
 		}
@@ -95,11 +90,6 @@ func TestCodex_DiscoverDescendants_DeepTree_AllAddedAsAgents(t *testing.T) {
 	}
 	if got := len(reg.registered); got != 2 {
 		t.Fatalf("registered = %d, want 2 (B + C)", got)
-	}
-	for _, r := range reg.registered {
-		if r.isRoot {
-			t.Errorf("registered %s as root, want isRoot=false at every depth", r.fileName)
-		}
 	}
 	parents := map[string]string{}
 	for _, r := range reg.registered {
