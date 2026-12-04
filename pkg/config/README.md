@@ -32,7 +32,7 @@ Skills use **lazy disclosure** (kata 9298). The installed `SKILL.md` is a short 
 - **`UploadConfig`** — Confabulous Code's configuration (backend URL, API key, redaction settings)
 - **`ParseLogLevel(string)`** — translates a config `log_level` value to `logger.Level`. Called from `cmd/root.go` (`applyLogLevel`) at process startup.
 - **`RedactionConfig`** — Redaction enabled flag, use_default_patterns, custom pattern list
-- **`RedactionPattern`** — Individual redaction pattern (name, regex, type, capture group, field pattern)
+- **`RedactionPattern`** — Individual redaction pattern (name, regex, type, capture group, field pattern); `pkg/redactor` compiles it directly
 
 ## How to Extend
 

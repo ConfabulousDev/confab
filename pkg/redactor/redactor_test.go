@@ -9,23 +9,17 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/config"
 )
 
-type Config struct {
-	Patterns []Pattern
-}
-
 // TestRedactSimplePattern tests redacting with a simple pattern (full match)
 func TestRedactSimplePattern(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "API Key",
-				Pattern: `sk-[A-Za-z0-9]{10}`,
-				Type:    "api_key",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "API Key",
+			Pattern: `sk-[A-Za-z0-9]{10}`,
+			Type:    "api_key",
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -69,18 +63,16 @@ func TestRedactSimplePattern(t *testing.T) {
 
 // TestRedactWithCaptureGroup tests partial redaction using capture groups
 func TestRedactWithCaptureGroup(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:         "PostgreSQL Password",
-				Pattern:      `(postgres://[^:]+:)([^@\s]+)(@[^\s]+)`,
-				Type:         "password",
-				CaptureGroup: 2,
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:         "PostgreSQL Password",
+			Pattern:      `(postgres://[^:]+:)([^@\s]+)(@[^\s]+)`,
+			Type:         "password",
+			CaptureGroup: 2,
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -145,18 +137,16 @@ func TestRedactCaptureGroup_RepeatedTextInMatch(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			config := Config{
-				Patterns: []Pattern{
-					{
-						Name:         tt.name,
-						Pattern:      tt.pattern,
-						Type:         "password",
-						CaptureGroup: tt.captureGroup,
-					},
+			patterns := []config.RedactionPattern{
+				{
+					Name:         tt.name,
+					Pattern:      tt.pattern,
+					Type:         "password",
+					CaptureGroup: tt.captureGroup,
 				},
 			}
 
-			redactor, err := compilePatterns(config.Patterns)
+			redactor, err := compilePatterns(patterns)
 			if err != nil {
 				t.Fatalf("Failed to create redactor: %v", err)
 			}
@@ -171,27 +161,25 @@ func TestRedactCaptureGroup_RepeatedTextInMatch(t *testing.T) {
 
 // TestRedactMultiplePatternTypes tests redacting with multiple pattern types
 func TestRedactMultiplePatternTypes(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "API Key",
-				Pattern: `sk-ant-api\d{2}-[A-Za-z0-9_-]{20}`,
-				Type:    "api_key",
-			},
-			{
-				Name:    "AWS Key",
-				Pattern: `AKIA[0-9A-Z]{16}`,
-				Type:    "aws_key",
-			},
-			{
-				Name:    "GitHub Token",
-				Pattern: `ghp_[A-Za-z0-9]{10}`,
-				Type:    "github_token",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "API Key",
+			Pattern: `sk-ant-api\d{2}-[A-Za-z0-9_-]{20}`,
+			Type:    "api_key",
+		},
+		{
+			Name:    "AWS Key",
+			Pattern: `AKIA[0-9A-Z]{16}`,
+			Type:    "aws_key",
+		},
+		{
+			Name:    "GitHub Token",
+			Pattern: `ghp_[A-Za-z0-9]{10}`,
+			Type:    "github_token",
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -224,17 +212,15 @@ func TestRedactMultiplePatternTypes(t *testing.T) {
 
 // TestRedactEmptyString tests redacting an empty string
 func TestRedactEmptyString(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "Test",
-				Pattern: `test`,
-				Type:    "test",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "Test",
+			Pattern: `test`,
+			Type:    "test",
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -247,17 +233,15 @@ func TestRedactEmptyString(t *testing.T) {
 
 // TestRedactMultilineText tests redacting across multiple lines
 func TestRedactMultilineText(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "API Key",
-				Pattern: `sk-[A-Za-z0-9]{10}`,
-				Type:    "api_key",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "API Key",
+			Pattern: `sk-[A-Za-z0-9]{10}`,
+			Type:    "api_key",
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -278,17 +262,15 @@ Line 3: [REDACTED:API_KEY]`
 
 // TestRedactWithInvalidPattern tests handling of invalid regex patterns
 func TestRedactWithInvalidPattern(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "Invalid",
-				Pattern: `[invalid(`,
-				Type:    "test",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "Invalid",
+			Pattern: `[invalid(`,
+			Type:    "test",
 		},
 	}
 
-	_, err := compilePatterns(config.Patterns)
+	_, err := compilePatterns(patterns)
 	if err == nil {
 		t.Error("Expected error when creating redactor with invalid pattern")
 	}
@@ -296,11 +278,9 @@ func TestRedactWithInvalidPattern(t *testing.T) {
 
 // TestRedactNoPatterns tests redactor with no patterns
 func TestRedactNoPatterns(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{},
-	}
+	var patterns []config.RedactionPattern
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -315,17 +295,15 @@ func TestRedactNoPatterns(t *testing.T) {
 
 // TestRedactLargeText tests performance with large text
 func TestRedactLargeText(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "API Key",
-				Pattern: `sk-[A-Za-z0-9]{10}`,
-				Type:    "api_key",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "API Key",
+			Pattern: `sk-[A-Za-z0-9]{10}`,
+			Type:    "api_key",
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -356,17 +334,15 @@ func TestRedactLargeText(t *testing.T) {
 
 // TestRedactSpecialCharacters tests handling of special characters
 func TestRedactSpecialCharacters(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "API Key",
-				Pattern: `sk-[A-Za-z0-9_-]{10}`,
-				Type:    "api_key",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "API Key",
+			Pattern: `sk-[A-Za-z0-9_-]{10}`,
+			Type:    "api_key",
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -405,17 +381,15 @@ func TestRedactSpecialCharacters(t *testing.T) {
 
 // TestRedactCaseSensitivity tests case-sensitive pattern matching
 func TestRedactCaseSensitivity(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "AWS Key",
-				Pattern: `AKIA[0-9A-Z]{16}`,
-				Type:    "aws_key",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "AWS Key",
+			Pattern: `AKIA[0-9A-Z]{16}`,
+			Type:    "aws_key",
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -435,22 +409,18 @@ func TestRedactCaseSensitivity(t *testing.T) {
 
 // TestRedactOrderOfPatterns tests that pattern order doesn't affect results
 func TestRedactOrderOfPatterns(t *testing.T) {
-	config1 := Config{
-		Patterns: []Pattern{
-			{Name: "Pattern A", Pattern: `aaa`, Type: "type_a"},
-			{Name: "Pattern B", Pattern: `bbb`, Type: "type_b"},
-		},
+	patterns1 := []config.RedactionPattern{
+		{Name: "Pattern A", Pattern: `aaa`, Type: "type_a"},
+		{Name: "Pattern B", Pattern: `bbb`, Type: "type_b"},
 	}
 
-	config2 := Config{
-		Patterns: []Pattern{
-			{Name: "Pattern B", Pattern: `bbb`, Type: "type_b"},
-			{Name: "Pattern A", Pattern: `aaa`, Type: "type_a"},
-		},
+	patterns2 := []config.RedactionPattern{
+		{Name: "Pattern B", Pattern: `bbb`, Type: "type_b"},
+		{Name: "Pattern A", Pattern: `aaa`, Type: "type_a"},
 	}
 
-	redactor1, _ := compilePatterns(config1.Patterns)
-	redactor2, _ := compilePatterns(config2.Patterns)
+	redactor1, _ := compilePatterns(patterns1)
+	redactor2, _ := compilePatterns(patterns2)
 
 	input := "Text with aaa and bbb"
 
@@ -465,17 +435,15 @@ func TestRedactOrderOfPatterns(t *testing.T) {
 
 // TestRedactJSONL tests JSON-aware redaction of JSONL content
 func TestRedactJSONL(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "API Key",
-				Pattern: `sk-[A-Za-z0-9]{10}`,
-				Type:    "api_key",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "API Key",
+			Pattern: `sk-[A-Za-z0-9]{10}`,
+			Type:    "api_key",
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -539,17 +507,15 @@ func TestRedactJSONL(t *testing.T) {
 
 // TestRedactJSONLPreservesValidJSON verifies that output is always valid JSON
 func TestRedactJSONLPreservesValidJSON(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "API Key",
-				Pattern: `sk-[A-Za-z0-9]{10}`,
-				Type:    "api_key",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "API Key",
+			Pattern: `sk-[A-Za-z0-9]{10}`,
+			Type:    "api_key",
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -575,17 +541,15 @@ func TestRedactJSONLPreservesValidJSON(t *testing.T) {
 
 // TestRedactJSONLInvalidJSON tests fallback behavior for invalid JSON lines
 func TestRedactJSONLInvalidJSON(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "API Key",
-				Pattern: `sk-[A-Za-z0-9]{10}`,
-				Type:    "api_key",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "API Key",
+			Pattern: `sk-[A-Za-z0-9]{10}`,
+			Type:    "api_key",
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -602,17 +566,15 @@ func TestRedactJSONLInvalidJSON(t *testing.T) {
 
 // TestRedactJSONLMixedValidInvalid tests JSONL with mix of valid and invalid lines
 func TestRedactJSONLMixedValidInvalid(t *testing.T) {
-	config := Config{
-		Patterns: []Pattern{
-			{
-				Name:    "API Key",
-				Pattern: `sk-[A-Za-z0-9]{10}`,
-				Type:    "api_key",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:    "API Key",
+			Pattern: `sk-[A-Za-z0-9]{10}`,
+			Type:    "api_key",
 		},
 	}
 
-	redactor, err := compilePatterns(config.Patterns)
+	redactor, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("Failed to create redactor: %v", err)
 	}
@@ -786,17 +748,15 @@ func TestOpenAIKeyFullRedaction(t *testing.T) {
 // triggered by the JSON field name rather than the value format.
 func TestRedactFieldPattern(t *testing.T) {
 	t.Run("field pattern without value pattern redacts entire value", func(t *testing.T) {
-		cfg := Config{
-			Patterns: []Pattern{
-				{
-					Name:         "Sensitive Field",
-					FieldPattern: `(?i)^(password|secret|api_key)$`,
-					Type:         "sensitive_field",
-				},
+		patterns := []config.RedactionPattern{
+			{
+				Name:         "Sensitive Field",
+				FieldPattern: `(?i)^(password|secret|api_key)$`,
+				Type:         "sensitive_field",
 			},
 		}
 
-		redactor, err := compilePatterns(cfg.Patterns)
+		redactor, err := compilePatterns(patterns)
 		if err != nil {
 			t.Fatalf("Failed to create redactor: %v", err)
 		}
@@ -818,19 +778,17 @@ func TestRedactFieldPattern(t *testing.T) {
 	})
 
 	t.Run("field pattern with value pattern redacts matching parts", func(t *testing.T) {
-		cfg := Config{
-			Patterns: []Pattern{
-				{
-					Name:         "Token in auth field",
-					FieldPattern: `(?i)^authorization$`,
-					Pattern:      `Bearer\s+(\S+)`,
-					Type:         "auth_token",
-					CaptureGroup: 1,
-				},
+		patterns := []config.RedactionPattern{
+			{
+				Name:         "Token in auth field",
+				FieldPattern: `(?i)^authorization$`,
+				Pattern:      `Bearer\s+(\S+)`,
+				Type:         "auth_token",
+				CaptureGroup: 1,
 			},
 		}
 
-		redactor, err := compilePatterns(cfg.Patterns)
+		redactor, err := compilePatterns(patterns)
 		if err != nil {
 			t.Fatalf("Failed to create redactor: %v", err)
 		}
@@ -859,17 +817,15 @@ func TestRedactFieldPattern(t *testing.T) {
 	})
 
 	t.Run("field pattern case insensitive matching", func(t *testing.T) {
-		cfg := Config{
-			Patterns: []Pattern{
-				{
-					Name:         "Sensitive Field",
-					FieldPattern: `(?i)^(password|secret)$`,
-					Type:         "sensitive_field",
-				},
+		patterns := []config.RedactionPattern{
+			{
+				Name:         "Sensitive Field",
+				FieldPattern: `(?i)^(password|secret)$`,
+				Type:         "sensitive_field",
 			},
 		}
 
-		redactor, err := compilePatterns(cfg.Patterns)
+		redactor, err := compilePatterns(patterns)
 		if err != nil {
 			t.Fatalf("Failed to create redactor: %v", err)
 		}
@@ -895,17 +851,15 @@ func TestRedactFieldPattern(t *testing.T) {
 	})
 
 	t.Run("field pattern with nested objects", func(t *testing.T) {
-		cfg := Config{
-			Patterns: []Pattern{
-				{
-					Name:         "Sensitive Field",
-					FieldPattern: `(?i)^password$`,
-					Type:         "sensitive_field",
-				},
+		patterns := []config.RedactionPattern{
+			{
+				Name:         "Sensitive Field",
+				FieldPattern: `(?i)^password$`,
+				Type:         "sensitive_field",
 			},
 		}
 
-		redactor, err := compilePatterns(cfg.Patterns)
+		redactor, err := compilePatterns(patterns)
 		if err != nil {
 			t.Fatalf("Failed to create redactor: %v", err)
 		}
@@ -928,17 +882,15 @@ func TestRedactFieldPattern(t *testing.T) {
 	})
 
 	t.Run("field pattern with arrays inherits parent field name", func(t *testing.T) {
-		cfg := Config{
-			Patterns: []Pattern{
-				{
-					Name:         "Sensitive Field",
-					FieldPattern: `(?i)^secrets$`,
-					Type:         "sensitive_field",
-				},
+		patterns := []config.RedactionPattern{
+			{
+				Name:         "Sensitive Field",
+				FieldPattern: `(?i)^secrets$`,
+				Type:         "sensitive_field",
 			},
 		}
 
-		redactor, err := compilePatterns(cfg.Patterns)
+		redactor, err := compilePatterns(patterns)
 		if err != nil {
 			t.Fatalf("Failed to create redactor: %v", err)
 		}
@@ -965,24 +917,22 @@ func TestRedactFieldPattern(t *testing.T) {
 	})
 
 	t.Run("field and value patterns combine correctly", func(t *testing.T) {
-		cfg := Config{
-			Patterns: []Pattern{
-				// Field-based: redact password fields entirely
-				{
-					Name:         "Password Field",
-					FieldPattern: `(?i)^password$`,
-					Type:         "password",
-				},
-				// Value-based: redact API keys anywhere
-				{
-					Name:    "API Key",
-					Pattern: `sk-[A-Za-z0-9]{10}`,
-					Type:    "api_key",
-				},
+		patterns := []config.RedactionPattern{
+			// Field-based: redact password fields entirely
+			{
+				Name:         "Password Field",
+				FieldPattern: `(?i)^password$`,
+				Type:         "password",
+			},
+			// Value-based: redact API keys anywhere
+			{
+				Name:    "API Key",
+				Pattern: `sk-[A-Za-z0-9]{10}`,
+				Type:    "api_key",
 			},
 		}
 
-		redactor, err := compilePatterns(cfg.Patterns)
+		redactor, err := compilePatterns(patterns)
 		if err != nil {
 			t.Fatalf("Failed to create redactor: %v", err)
 		}
@@ -1014,16 +964,14 @@ func TestRedactFieldPattern(t *testing.T) {
 // keys fine; if the regex doesn't, secrets in Unicode-keyed fields
 // would slip through unredacted.
 func TestRedactor_UnicodeFieldName(t *testing.T) {
-	cfg := Config{
-		Patterns: []Pattern{
-			{
-				Name:         "Unicode-aware password field",
-				FieldPattern: `^(?i)(password|パスワード|пароль)$`,
-				Type:         "sensitive_field",
-			},
+	patterns := []config.RedactionPattern{
+		{
+			Name:         "Unicode-aware password field",
+			FieldPattern: `^(?i)(password|パスワード|пароль)$`,
+			Type:         "sensitive_field",
 		},
 	}
-	r, err := compilePatterns(cfg.Patterns)
+	r, err := compilePatterns(patterns)
 	if err != nil {
 		t.Fatalf("compilePatterns: %v", err)
 	}

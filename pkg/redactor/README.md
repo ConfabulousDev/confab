@@ -7,7 +7,6 @@ JSON-aware sensitive data redaction engine. Applies regex patterns to transcript
 | File | Role |
 |------|------|
 | `redactor.go` | Core redaction engine: `Redactor`, `Redact`, `RedactJSONL`, JSON walking |
-| `types.go` | `Pattern` type definition |
 
 ## Two Pattern Modes
 
@@ -33,7 +32,7 @@ redacted := redactor.Redact(plainText)                // text-only fallback
 
 **Adding a new built-in redaction pattern:** Add to `GetDefaultRedactionPatterns()` in `pkg/config/upload.go` (not here). Patterns are part of the config system; this package is the engine. Order matters — more specific patterns should come before general ones to avoid partial matches.
 
-**Adding a new pattern type:** Add a field to `Pattern` in `types.go`, handle it in `redactStringValue()`. Consider whether the existing value/field modes are truly insufficient.
+**Adding a new pattern type:** Add a field to `config.RedactionPattern` in `pkg/config/upload.go` (the redactor compiles that type directly; there is no redactor-side copy), handle it in `compilePatterns()` and `redactStringValue()`. Consider whether the existing value/field modes are truly insufficient.
 
 ## Invariants
 

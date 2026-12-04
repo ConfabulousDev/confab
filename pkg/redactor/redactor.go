@@ -35,15 +35,15 @@ func NewFromConfig(cfg *config.RedactionConfig) (*Redactor, error) {
 		return nil, nil
 	}
 
-	var patterns []Pattern
+	var patterns []config.RedactionPattern
 
 	// Add default patterns if enabled (default behavior)
 	if cfg.ShouldUseDefaultPatterns() {
-		patterns = append(patterns, convertPatterns(config.GetDefaultRedactionPatterns())...)
+		patterns = append(patterns, config.GetDefaultRedactionPatterns()...)
 	}
 
 	// Add custom patterns from config
-	patterns = append(patterns, convertPatterns(cfg.Patterns)...)
+	patterns = append(patterns, cfg.Patterns...)
 
 	// Return nil if no patterns to apply
 	if len(patterns) == 0 {
@@ -53,23 +53,8 @@ func NewFromConfig(cfg *config.RedactionConfig) (*Redactor, error) {
 	return compilePatterns(patterns)
 }
 
-// convertPatterns converts config.RedactionPattern slice to redactor.Pattern slice.
-func convertPatterns(src []config.RedactionPattern) []Pattern {
-	patterns := make([]Pattern, len(src))
-	for i, p := range src {
-		patterns[i] = Pattern{
-			Name:         p.Name,
-			Pattern:      p.Pattern,
-			Type:         p.Type,
-			CaptureGroup: p.CaptureGroup,
-			FieldPattern: p.FieldPattern,
-		}
-	}
-	return patterns
-}
-
 // compilePatterns compiles a list of patterns into a Redactor
-func compilePatterns(patterns []Pattern) (*Redactor, error) {
+func compilePatterns(patterns []config.RedactionPattern) (*Redactor, error) {
 	compiled := make([]compiledPattern, 0, len(patterns))
 
 	for _, p := range patterns {

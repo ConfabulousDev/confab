@@ -1,6 +1,7 @@
 package redactor
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ConfabulousDev/confab/pkg/config"
@@ -160,5 +161,44 @@ func TestDefaultPatternsHaveExpectedTypes(t *testing.T) {
 		if !found {
 			t.Errorf("Expected pattern type %q not found in default patterns", patternType)
 		}
+	}
+}
+
+// Spec: NewFromConfig compiles config.RedactionPattern as is, so every field
+// a custom pattern sets (FieldPattern, Pattern, CaptureGroup, Type) takes
+// effect. A copy step between two pattern types used to risk dropping one.
+func TestNewFromConfig_CustomPatternKeepsEveryField(t *testing.T) {
+	useDefaults := false
+	redactor, err := NewFromConfig(&config.RedactionConfig{
+		Enabled:            true,
+		UseDefaultPatterns: &useDefaults,
+		Patterns: []config.RedactionPattern{{
+			Name:         "Auth token",
+			FieldPattern: `(?i)^authorization$`,
+			Pattern:      `Bearer\s+(\S+)`,
+			Type:         "auth_token",
+			CaptureGroup: 1,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("NewFromConfig: %v", err)
+	}
+
+	got := redactor.RedactJSONLine(`{"authorization":"Bearer sk-abc123","other":"Bearer sk-abc123"}`)
+	want := `{"authorization":"Bearer [REDACTED:AUTH_TOKEN]","other":"Bearer sk-abc123"}`
+	if got != want {
+		t.Errorf("RedactJSONLine() = %s, want %s (field pattern, capture group or type was not applied)", got, want)
+	}
+}
+
+// Spec: a custom pattern with neither pattern nor field_pattern is rejected.
+func TestNewFromConfig_RejectsPatternWithoutRegex(t *testing.T) {
+	useDefaults := false
+	_, err := NewFromConfig(&config.RedactionConfig{
+		UseDefaultPatterns: &useDefaults,
+		Patterns:           []config.RedactionPattern{{Name: "empty", Type: "x"}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "must have either pattern or field_pattern") {
+		t.Errorf("NewFromConfig() error = %v, want the missing-regex error", err)
 	}
 }
