@@ -41,11 +41,13 @@ auth flow).`,
 func runSetup(cmd *cobra.Command, args []string) error {
 	logger.Info("Starting setup (provider=%q config-dir=%q)", setupProviderName, setupConfigDir)
 
-	if setupConfigDir != "" && setupProviderName == "" {
-		return fmt.Errorf("--config-dir requires --provider (a config dir is provider-specific)")
+	// Validate --provider/--config-dir before login and before re-enabling
+	// sync, so a mistyped name changes nothing (kata r50m).
+	p, err := resolveProviderTarget(setupProviderName, setupConfigDir)
+	if err != nil {
+		return err
 	}
-
-	binding, err := resolveSetupBinding()
+	binding, err := resolveSetupBinding(p)
 	if err != nil {
 		return err
 	}
@@ -65,27 +67,18 @@ func runSetup(cmd *cobra.Command, args []string) error {
 		fmt.Println("Sync re-enabled.")
 	}
 
-	if setupProviderName != "" {
-		return runSetupSingle(backendURL, needsLogin)
+	if p != nil {
+		return runSetupSingle(p, backendURL, needsLogin)
 	}
 	return runSetupAutoDetect(backendURL, needsLogin)
 }
 
 // resolveSetupBinding builds the credential-write target for this setup run:
-// the default (top-level) binding unless --config-dir names a non-default dir.
-// It validates that the provider supports a custom config dir (claude-code
-// only for now) via GetWithDir, but resolves the binding against the DEFAULT
-// provider so BindingFor sees the true default dir.
-func resolveSetupBinding() (config.Binding, error) {
+// the default (top-level) binding unless --config-dir names a non-default dir
+// for the already-validated provider p.
+func resolveSetupBinding(p provider.Provider) (config.Binding, error) {
 	if setupConfigDir == "" {
 		return config.Binding{IsDefault: true}, nil
-	}
-	name, err := provider.NormalizeName(setupProviderName)
-	if err != nil {
-		return config.Binding{}, err
-	}
-	if _, err := provider.GetWithDir(name, setupConfigDir); err != nil {
-		return config.Binding{}, err
 	}
 	// Create the config dir before canonicalizing the binding key so symlink
 	// resolution is consistent with runtime (when the dir always exists). Hook
@@ -95,27 +88,12 @@ func resolveSetupBinding() (config.Binding, error) {
 	if err := os.MkdirAll(setupConfigDir, 0o755); err != nil {
 		return config.Binding{}, fmt.Errorf("failed to create config dir %q: %w", setupConfigDir, err)
 	}
-	defaultP, err := provider.Get(name)
-	if err != nil {
-		return config.Binding{}, err
-	}
-	return provider.BindingFor(defaultP, setupConfigDir), nil
+	return provider.BindingFor(p.Name(), setupConfigDir), nil
 }
 
-// runSetupSingle installs hooks/skills for exactly the provider named
-// in --provider.
-func runSetupSingle(backendURL string, needsLogin bool) error {
-	providerName, err := provider.NormalizeName(setupProviderName)
-	if err != nil {
-		return err
-	}
-	// GetWithDir installs into the custom --config-dir (claude-code only for
-	// now); with no --config-dir it is equivalent to Get(providerName).
-	p, err := provider.GetWithDir(providerName, setupConfigDir)
-	if err != nil {
-		return err
-	}
-
+// runSetupSingle installs hooks/skills for exactly the provider named in
+// --provider (p installs into --config-dir when one was given).
+func runSetupSingle(p provider.Provider, backendURL string, needsLogin bool) error {
 	if needsLogin {
 		fmt.Println("Step 2/2: Installing hooks")
 	}

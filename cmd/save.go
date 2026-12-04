@@ -43,46 +43,21 @@ var (
 
 // resolveSaveContext resolves the backend upload config and the discovery
 // provider for `confab save`, honoring the per-(provider, config-dir) binding
-// (kata hpec / z0rt).
-//
-// With configDir empty it takes the unchanged default-binding path. With
-// configDir set it requires providerName and resolves the binding's backend via
-// provider.BindingFor + config.EnsureAuthenticatedFor; local discovery uses
-// provider.GetWithDir(name, configDir), which is claude-code-only — other
-// providers surface "custom --config-dir is not yet supported".
+// (kata hpec / z0rt). The flags are validated by resolveProviderTarget, so a
+// --config-dir for a provider that cannot use one yet fails with "custom
+// --config-dir is not yet supported"; an unbound dir names the setup command.
 func resolveSaveContext(providerName, configDir string) (*config.UploadConfig, provider.Provider, error) {
-	if configDir == "" {
-		p, err := provider.Get(providerName)
-		if err != nil {
-			return nil, nil, err
-		}
-		cfg, err := config.EnsureAuthenticated()
-		if err != nil {
-			return nil, nil, err
-		}
-		return cfg, p, nil
-	}
-
-	if providerName == "" {
-		return nil, nil, fmt.Errorf("--config-dir requires --provider (a config dir is provider-specific)")
-	}
-
-	// Local discovery against the custom dir (claude-code-only; errors otherwise).
-	p, err := provider.GetWithDir(providerName, configDir)
+	p, err := resolveProviderTarget(providerName, configDir)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	// Resolve the bound backend. BindingFor needs the DEFAULT provider (not the
-	// GetWithDir override, whose StateDir() is the custom dir itself and would
-	// always look "default").
-	def, err := provider.Get(providerName)
-	if err != nil {
-		return nil, nil, err
+	if p == nil {
+		// cobra marks --provider required; this guards direct callers.
+		return nil, nil, provider.ErrNoProvider
 	}
-	cfg, err := config.EnsureAuthenticatedFor(provider.BindingFor(def, configDir))
+	cfg, err := config.EnsureAuthenticatedFor(provider.BindingFor(p.Name(), configDir))
 	if err != nil {
-		return nil, nil, withSetupHint(err, def.Name(), configDir)
+		return nil, nil, withSetupHint(err, p.Name(), configDir)
 	}
 	return cfg, p, nil
 }

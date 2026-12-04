@@ -76,7 +76,7 @@ func claudeSessionInput(t *testing.T, configDir string) []byte {
 
 func writeClaudeBinding(t *testing.T, dir string) {
 	t.Helper()
-	if err := config.SetBindingCredentials(provider.BindingFor(provider.ClaudeCode{}, dir), "https://b1.example", "cfb_test_abcdefghijklmnopqrstuvwxyz"); err != nil {
+	if err := config.SetBindingCredentials(provider.BindingFor(provider.NameClaudeCode, dir), "https://b1.example", "cfb_test_abcdefghijklmnopqrstuvwxyz"); err != nil {
 		t.Fatalf("SetBindingCredentials: %v", err)
 	}
 }

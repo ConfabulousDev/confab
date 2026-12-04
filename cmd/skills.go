@@ -107,13 +107,9 @@ confab commands, so they target the backend bound to that config dir.`,
 		if skillsProviderName == "" {
 			return errors.New(`required flag(s) "provider" not set`)
 		}
-		providerName, err := provider.NormalizeName(skillsProviderName)
-		if err != nil {
-			return err
-		}
-		// A custom config dir is claude-code only; GetWithDir enforces that
-		// rule for every --config-dir command.
-		p, err := provider.GetWithDir(providerName, skillsShowConfigDir)
+		// A custom config dir is claude-code only; resolveProviderTarget
+		// enforces that rule for every --config-dir command.
+		p, err := resolveProviderTarget(skillsProviderName, skillsShowConfigDir)
 		if err != nil {
 			return err
 		}
@@ -123,7 +119,7 @@ confab commands, so they target the backend bound to that config dir.`,
 		if err != nil {
 			return err
 		}
-		payload, err := config.BundledSkillPayload(providerName, skillsShowConfigDir, stateDir, args[0])
+		payload, err := config.BundledSkillPayload(p.Name(), skillsShowConfigDir, stateDir, args[0])
 		if err != nil {
 			return err
 		}

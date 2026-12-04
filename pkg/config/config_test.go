@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,82 +11,86 @@ import (
 	"time"
 )
 
-// TestEnsureAuthenticated guards the auth gate at upload.go:201. Every
-// command that talks to the backend depends on this; a regression that
-// green-lights an unconfigured install would surface as confusing API
-// errors instead of "run `confab login`".
-func TestEnsureAuthenticated(t *testing.T) {
+// TestEnsureAuthenticatedFor guards the auth gate every backend command goes
+// through. A regression that green-lights an unconfigured install would surface
+// as confusing API errors instead of telling the user how to log in. The
+// message depends on the binding: the default binding says "confab login"; a
+// custom config dir says to run setup for that dir (kata r50m).
+func TestEnsureAuthenticatedFor(t *testing.T) {
+	const loginMsg = "not authenticated. Run 'confab login' first"
+	const setupMsg = "not authenticated. Run 'confab setup' for this config dir first"
+	custom := Binding{Provider: "claude-code", Dir: "/custom/dir"}
 	tests := []struct {
 		name       string
+		binding    Binding
 		config     *UploadConfig // nil = no config file
-		wantErr    bool
-		wantErrSub string // substring expected in error
-		wantCfgPtr bool   // expect non-nil returned cfg on success
+		rawConfig  string        // written verbatim instead of config when set
+		wantErrSub string        // "" = expect success
+		wantNoBind bool          // error must wrap ErrNoBinding
 	}{
+		{name: "default: missing config file", binding: Binding{IsDefault: true}, wantErrSub: loginMsg},
+		{name: "default: empty config", binding: Binding{IsDefault: true}, config: &UploadConfig{}, wantErrSub: loginMsg},
+		{name: "default: missing api key", binding: Binding{IsDefault: true}, config: &UploadConfig{BackendURL: "https://api.example.com"}, wantErrSub: loginMsg},
+		{name: "default: missing backend url", binding: Binding{IsDefault: true}, config: &UploadConfig{APIKey: "cfb_test-key"}, wantErrSub: loginMsg},
+		{name: "default: both present", binding: Binding{IsDefault: true}, config: &UploadConfig{BackendURL: "https://api.example.com", APIKey: "cfb_test-key"}},
+		{name: "default: unreadable config", binding: Binding{IsDefault: true}, rawConfig: "{not json", wantErrSub: "failed to get config"},
+		{name: "custom: unreadable config", binding: custom, rawConfig: "{not json", wantErrSub: "failed to get config"},
+		{name: "custom: no binding stored", binding: custom, config: &UploadConfig{BackendURL: "https://api.example.com", APIKey: "cfb_test-key"}, wantErrSub: "no confab binding", wantNoBind: true},
 		{
-			name:       "missing config file",
-			config:     nil,
-			wantErr:    true,
-			wantErrSub: "not authenticated",
+			name:       "custom: binding with empty creds",
+			binding:    custom,
+			config:     &UploadConfig{Bindings: map[string]map[string]BindingCreds{"claude-code": {"/custom/dir": {}}}},
+			wantErrSub: setupMsg,
 		},
 		{
-			name:       "empty config",
-			config:     &UploadConfig{},
-			wantErr:    true,
-			wantErrSub: "not authenticated",
-		},
-		{
-			name:       "missing api key",
-			config:     &UploadConfig{BackendURL: "https://api.example.com"},
-			wantErr:    true,
-			wantErrSub: "not authenticated",
-		},
-		{
-			name:       "missing backend url",
-			config:     &UploadConfig{APIKey: "cfb_test-key"},
-			wantErr:    true,
-			wantErrSub: "not authenticated",
-		},
-		{
-			name:       "both present",
-			config:     &UploadConfig{BackendURL: "https://api.example.com", APIKey: "cfb_test-key"},
-			wantErr:    false,
-			wantCfgPtr: true,
+			name:    "custom: binding with creds",
+			binding: custom,
+			config: &UploadConfig{Bindings: map[string]map[string]BindingCreds{
+				"claude-code": {"/custom/dir": {BackendURL: "https://custom.example", APIKey: "cfb_custom-key"}},
+			}},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tmpDir := t.TempDir()
-			configPath := filepath.Join(tmpDir, "config.json")
+			configPath := filepath.Join(t.TempDir(), "config.json")
 			t.Setenv("CONFAB_CONFIG_PATH", configPath)
-			if tt.config != nil {
-				data, err := json.Marshal(tt.config)
-				if err != nil {
+			var data []byte
+			switch {
+			case tt.rawConfig != "":
+				data = []byte(tt.rawConfig)
+			case tt.config != nil:
+				var err error
+				if data, err = json.Marshal(tt.config); err != nil {
 					t.Fatalf("marshal config: %v", err)
 				}
+			}
+			if data != nil {
 				if err := os.WriteFile(configPath, data, 0600); err != nil {
 					t.Fatalf("write config: %v", err)
 				}
 			}
 
-			cfg, err := EnsureAuthenticated()
-			if tt.wantErr {
+			cfg, err := EnsureAuthenticatedFor(tt.binding)
+			if tt.wantErrSub != "" {
 				if err == nil {
-					t.Fatalf("EnsureAuthenticated() error = nil, want error containing %q", tt.wantErrSub)
+					t.Fatalf("EnsureAuthenticatedFor() error = nil, want error containing %q", tt.wantErrSub)
 				}
-				if tt.wantErrSub != "" && !strings.Contains(err.Error(), tt.wantErrSub) {
-					t.Errorf("EnsureAuthenticated() error = %q, want substring %q", err.Error(), tt.wantErrSub)
+				if !strings.Contains(err.Error(), tt.wantErrSub) {
+					t.Errorf("EnsureAuthenticatedFor() error = %q, want substring %q", err.Error(), tt.wantErrSub)
+				}
+				if tt.wantNoBind != errors.Is(err, ErrNoBinding) {
+					t.Errorf("errors.Is(err, ErrNoBinding) = %v, want %v (err %v)", !tt.wantNoBind, tt.wantNoBind, err)
 				}
 				if cfg != nil {
-					t.Errorf("EnsureAuthenticated() cfg = %+v, want nil on error", cfg)
+					t.Errorf("EnsureAuthenticatedFor() cfg = %+v, want nil on error", cfg)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("EnsureAuthenticated() error = %v, want nil", err)
+				t.Fatalf("EnsureAuthenticatedFor() error = %v, want nil", err)
 			}
-			if tt.wantCfgPtr && cfg == nil {
-				t.Fatal("EnsureAuthenticated() cfg = nil, want non-nil")
+			if cfg == nil || cfg.BackendURL == "" || cfg.APIKey == "" {
+				t.Fatalf("EnsureAuthenticatedFor() cfg = %+v, want credentials", cfg)
 			}
 		})
 	}

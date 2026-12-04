@@ -198,7 +198,7 @@ func uploadConfigForHook(p provider.Provider, transcriptPath string) (*config.Up
 	// binding via BindingFor, so GetUploadConfigFor returns the top-level
 	// config — no special case needed.
 	dir := configDirForHook(p.Name(), transcriptPath)
-	return config.GetUploadConfigFor(provider.BindingFor(p, dir))
+	return config.GetUploadConfigFor(provider.BindingFor(p.Name(), dir))
 }
 
 // parseSyncEnvConfig reads sync configuration from environment variables.

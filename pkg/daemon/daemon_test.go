@@ -41,7 +41,7 @@ func TestDaemonStopsOnContextCancel(t *testing.T) {
 		t.Fatalf("failed to create transcript: %v", err)
 	}
 
-	// Create config so EnsureAuthenticated doesn't fail immediately
+	// Create config so EnsureAuthenticatedFor doesn't fail immediately
 	// (it will fail on missing config, but that's OK - we want to test signal handling)
 	confabDir := filepath.Join(tmpDir, ".confab")
 	os.MkdirAll(confabDir, 0755)

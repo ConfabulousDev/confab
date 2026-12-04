@@ -103,15 +103,24 @@ func SetBindingCredentials(b Binding, backendURL, apiKey string) error {
 	return SaveUploadConfig(cfg)
 }
 
-// EnsureAuthenticatedFor is GetUploadConfigFor plus a credential check,
-// mirroring EnsureAuthenticated for a specific binding.
+// EnsureAuthenticatedFor is GetUploadConfigFor plus a credential check. A
+// missing binding keeps ErrNoBinding (callers add the setup hint); a config
+// that cannot be read is wrapped as "failed to get config". Missing
+// credentials tell the user to log in for the default binding, and to run
+// setup for a custom config dir (kata r50m).
 func EnsureAuthenticatedFor(b Binding) (*UploadConfig, error) {
 	cfg, err := GetUploadConfigFor(b)
 	if err != nil {
-		return nil, err
+		if errors.Is(err, ErrNoBinding) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("failed to get config: %w", err)
 	}
 	if cfg.BackendURL == "" || cfg.APIKey == "" {
-		return nil, fmt.Errorf("not authenticated. Run 'confab setup' for this config dir first")
+		if b.IsDefault {
+			return nil, errors.New("not authenticated. Run 'confab login' first")
+		}
+		return nil, errors.New("not authenticated. Run 'confab setup' for this config dir first")
 	}
 	return cfg, nil
 }

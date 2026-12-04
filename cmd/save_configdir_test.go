@@ -163,3 +163,32 @@ func TestSave_ConfigDir_NoBindingSurfaced(t *testing.T) {
 		t.Errorf("expected ErrNoBinding, got %v", err)
 	}
 }
+
+// TestSave_NotLoggedInSaysLogin: the default-binding path tells the user to
+// log in when there are no credentials.
+func TestSave_NotLoggedInSaysLogin(t *testing.T) {
+	seedConfig(t, config.UploadConfig{})
+
+	_, _, err := resolveSaveContext(provider.NameClaudeCode, "")
+	if err == nil || !strings.Contains(err.Error(), "Run 'confab login' first") {
+		t.Fatalf("error = %v, want \"Run 'confab login' first\"", err)
+	}
+}
+
+// TestSave_ConfigDir_NoBindingHint: an unbound claude-code dir names the exact
+// setup command that creates the binding.
+func TestSave_ConfigDir_NoBindingHint(t *testing.T) {
+	seedConfig(t, config.UploadConfig{
+		BackendURL: "https://default.example",
+		APIKey:     "cfb_default_11111111111",
+	})
+
+	_, _, err := resolveSaveContext(provider.NameClaudeCode, "/no/such/dir")
+	if !errors.Is(err, config.ErrNoBinding) {
+		t.Fatalf("error = %v, want ErrNoBinding", err)
+	}
+	want := "run 'confab setup --provider claude-code --config-dir /no/such/dir' first"
+	if !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("error = %q, want suffix %q", err, want)
+	}
+}

@@ -24,3 +24,13 @@ func TestDaemonBinding(t *testing.T) {
 		t.Errorf("custom ConfigDir: IsDefault=true, want false")
 	}
 }
+
+// TestDaemonBindingUnknownProvider: a daemon whose provider name is not
+// registered resolves to a non-default binding, so it can never upload to the
+// default backend by accident (leak-free).
+func TestDaemonBindingUnknownProvider(t *testing.T) {
+	d := New(Config{Provider: "not-a-provider"})
+	if b := d.binding(); b.IsDefault {
+		t.Errorf("unknown provider: IsDefault=true, want false")
+	}
+}

@@ -45,7 +45,7 @@ var errSessionListUnsupported = errors.New("backend does not support session lis
 // inclusive) are passed to the backend as filters. It probes the session_list
 // capability first and returns errSessionListUnsupported when it is absent.
 func fetchOwnedSessions(providerName string, since time.Time) ([]ownedSession, error) {
-	cfg, err := config.EnsureAuthenticated()
+	cfg, err := config.EnsureAuthenticatedFor(config.Binding{IsDefault: true})
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ConfabulousDev/confab/pkg/config"
@@ -92,5 +93,53 @@ func TestClientForFlags_UnknownProvider(t *testing.T) {
 	_, err := clientForFlags("not-a-provider", "/some/dir")
 	if err == nil {
 		t.Fatal("expected error for unknown provider")
+	}
+}
+
+// TestClientForFlags_UnsupportedConfigDirFailsFast: a --config-dir for a
+// provider that cannot use one fails with "not yet supported" instead of an
+// ErrNoBinding hint pointing at a setup command that would itself fail (kata
+// r50m).
+func TestClientForFlags_UnsupportedConfigDirFailsFast(t *testing.T) {
+	seedConfig(t, config.UploadConfig{
+		BackendURL: "https://default.example",
+		APIKey:     "cfb_default_11111111111",
+	})
+
+	_, err := clientForFlags(provider.NameCodex, t.TempDir())
+	if err == nil {
+		t.Fatal("expected error: --config-dir not supported for codex")
+	}
+	if !strings.Contains(err.Error(), `custom --config-dir is not yet supported for provider "codex"`) {
+		t.Errorf("error = %q, want the not-yet-supported message", err)
+	}
+	if errors.Is(err, config.ErrNoBinding) || strings.Contains(err.Error(), "confab setup") {
+		t.Errorf("error = %q, must not hint at a setup command that cannot succeed", err)
+	}
+}
+
+// TestClientForFlags_NoBindingHintNamesSetupCommand: an unbound claude-code
+// dir names the exact setup command that creates the binding.
+func TestClientForFlags_NoBindingHintNamesSetupCommand(t *testing.T) {
+	seedConfig(t, config.UploadConfig{
+		BackendURL: "https://default.example",
+		APIKey:     "cfb_default_11111111111",
+	})
+
+	_, err := clientForFlags(provider.NameClaudeCode, "/no/such/dir")
+	want := "run 'confab setup --provider claude-code --config-dir /no/such/dir' first"
+	if err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Fatalf("error = %v, want suffix %q", err, want)
+	}
+}
+
+// TestClientForFlags_NotLoggedInSaysLogin: with no flags and no credentials the
+// error tells the user to log in, not to set up a config dir they never named.
+func TestClientForFlags_NotLoggedInSaysLogin(t *testing.T) {
+	seedConfig(t, config.UploadConfig{})
+
+	_, err := clientForFlags("", "")
+	if err == nil || !strings.Contains(err.Error(), "Run 'confab login' first") {
+		t.Fatalf("error = %v, want \"Run 'confab login' first\"", err)
 	}
 }
