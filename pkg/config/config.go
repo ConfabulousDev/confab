@@ -22,12 +22,6 @@ type ClaudeSettings struct {
 	raw map[string]any
 }
 
-// NewClaudeSettings returns an empty ClaudeSettings. Useful for tests
-// and for callers that want to build a settings object before writing.
-func NewClaudeSettings() *ClaudeSettings {
-	return &ClaudeSettings{raw: make(map[string]any)}
-}
-
 // MarshalJSON implements json.Marshaler so callers can inspect the
 // serialized shape directly (used by tests).
 func (s *ClaudeSettings) MarshalJSON() ([]byte, error) {

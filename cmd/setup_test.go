@@ -20,7 +20,7 @@ import (
 )
 
 // verifyHooksInstalled checks that sync hooks were installed in settings.json.
-// We check this directly instead of using IsSyncHooksInstalled because that function
+// We check this directly instead of using IsHooksInstalled because that function
 // uses isConfabCommand which fails in tests (test binary isn't named "confab").
 func verifyHooksInstalled(t *testing.T) {
 	t.Helper()
@@ -242,7 +242,7 @@ func TestRunSetup_AlreadyAuthenticated(t *testing.T) {
 	}
 
 	// Verify hooks were installed by checking settings.json directly
-	// (IsSyncHooksInstalled uses isConfabCommand which fails in tests since the
+	// (IsHooksInstalled uses isConfabCommand which fails in tests since the
 	// test binary isn't named "confab")
 	verifyHooksInstalled(t)
 }
@@ -390,7 +390,7 @@ func TestRunSetup_NeedsLogin(t *testing.T) {
 	}
 
 	// Verify hooks were installed by checking settings.json directly
-	// (IsSyncHooksInstalled uses isConfabCommand which fails in tests since the
+	// (IsHooksInstalled uses isConfabCommand which fails in tests since the
 	// test binary isn't named "confab")
 	verifyHooksInstalled(t)
 }
@@ -1365,17 +1365,20 @@ func TestRunSetup_Idempotent_AlreadyInstalled(t *testing.T) {
 	codexDir := filepath.Join(tmpDir, ".codex")
 	t.Setenv(provider.CodexStateDirEnv, codexDir)
 
-	// Pre-populate Claude settings.json with a `confab`-named hook
-	// command so IsHooksInstalled returns true. (See
-	// TestIsSyncHooksInstalledRoundTrip in pkg/hookconfig.)
+	// Pre-populate Claude settings.json with a complete install of
+	// `confab`-named hook commands (every event and matcher entry) so
+	// IsHooksInstalled returns true. (See TestIsClaudeHooksInstalled in
+	// pkg/hookconfig.)
 	claudeSettings := filepath.Join(tmpDir, ".claude", "settings.json")
 	confabClaudeCfg := `{
   "hooks": {
-    "SessionStart": [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-start"}]}],
-    "SessionEnd":   [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-end"}]}],
-    "PreToolUse":   [{"matcher": "Bash", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook pre-tool-use"}]}],
-    "PostToolUse":  [{"matcher": "Bash", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook post-tool-use"}]}],
-    "UserPromptSubmit": [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook user-prompt-submit"}]}]
+    "SessionStart": [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-start --provider claude-code"}]}],
+    "SessionEnd":   [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-end --provider claude-code"}]}],
+    "PreToolUse":   [{"matcher": "Bash", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook pre-tool-use"}]},
+                     {"matcher": "mcp__github__create_pull_request", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook pre-tool-use"}]}],
+    "PostToolUse":  [{"matcher": "Bash", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook post-tool-use"}]},
+                     {"matcher": "mcp__github__create_pull_request", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook post-tool-use"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type":"command","command":"/usr/local/bin/confab hook user-prompt-submit"}]}]
   }
 }`
 	if err := os.WriteFile(claudeSettings, []byte(confabClaudeCfg), 0600); err != nil {
