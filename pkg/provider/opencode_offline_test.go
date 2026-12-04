@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -137,8 +136,8 @@ func TestOpencodeFindSessionByIDAmbiguous(t *testing.T) {
 	if err == nil {
 		t.Fatal("FindSessionByID returned nil err for ambiguous prefix, want error")
 	}
-	if !strings.Contains(err.Error(), "ambiguous") {
-		t.Errorf("error = %v, want it to mention 'ambiguous'", err)
+	if want := `ambiguous session ID "ses_dup_" matches 2 sessions`; err.Error() != want {
+		t.Errorf("error = %v, want %s", err, want)
 	}
 }
 

@@ -10,7 +10,7 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/types"
 )
 
-// mockDirEntry implements os.DirEntry for testing parseClaudeSessionFromPath.
+// mockDirEntry implements os.DirEntry for testing claudeSessionID.
 type mockDirEntry struct {
 	name  string
 	isDir bool
@@ -22,7 +22,7 @@ func (m mockDirEntry) IsDir() bool                { return m.isDir }
 func (m mockDirEntry) Type() os.FileMode          { return 0 }
 func (m mockDirEntry) Info() (os.FileInfo, error) { return m.info, nil }
 
-func TestParseClaudeSessionFromPath(t *testing.T) {
+func TestClaudeSessionID(t *testing.T) {
 	tmpDir := t.TempDir()
 	projectsDir := filepath.Join(tmpDir, "projects")
 	projectDir := filepath.Join(projectsDir, "test-project")
@@ -76,28 +76,26 @@ func TestParseClaudeSessionFromPath(t *testing.T) {
 				info:  info,
 			}
 
-			result := parseClaudeSessionFromPath(filePath, entry, projectsDir)
+			id, ok := claudeSessionID(filePath, entry)
 
-			if tt.wantNil && result != nil {
-				t.Errorf("expected nil, got %+v", result)
+			if tt.wantNil && ok {
+				t.Errorf("expected rejection, got %q", id)
 			}
-			if !tt.wantNil && result == nil {
-				t.Error("expected result, got nil")
+			if !tt.wantNil && !ok {
+				t.Error("expected a session ID, got rejection")
 			}
-			if !tt.wantNil && result != nil && result.SessionID != tt.wantID {
-				t.Errorf("expected SessionID %q, got %q", tt.wantID, result.SessionID)
+			if !tt.wantNil && id != tt.wantID {
+				t.Errorf("expected SessionID %q, got %q", tt.wantID, id)
 			}
 		})
 	}
 }
 
-func TestParseClaudeSessionFromPath_Directory(t *testing.T) {
-	tmpDir := t.TempDir()
-	entry := mockDirEntry{name: "somedir", isDir: true}
+func TestClaudeSessionID_Directory(t *testing.T) {
+	entry := mockDirEntry{name: "12345678-1234-1234-1234-123456789abc.jsonl", isDir: true}
 
-	result := parseClaudeSessionFromPath(tmpDir, entry, tmpDir)
-	if result != nil {
-		t.Errorf("expected nil for directory, got %+v", result)
+	if id, ok := claudeSessionID(filepath.Join(t.TempDir(), entry.name), entry); ok {
+		t.Errorf("expected rejection for directory, got %q", id)
 	}
 }
 
@@ -249,12 +247,12 @@ func TestClaudeCodeFindSessionByID_AmbiguousID(t *testing.T) {
 	if err == nil {
 		t.Error("Expected error for ambiguous session ID")
 	}
-	if err != nil && !strings.Contains(err.Error(), "ambiguous") {
-		t.Errorf("Expected 'ambiguous' error, got: %v", err)
+	if err != nil && err.Error() != `ambiguous session ID "aaaa" matches 2 sessions` {
+		t.Errorf("Expected ambiguous error with quoted ID, got: %v", err)
 	}
 }
 
-func TestExtractClaudeSessionMetadataFromFile(t *testing.T) {
+func TestHeadMetadataClaude(t *testing.T) {
 	tests := []struct {
 		name                 string
 		content              string
@@ -378,7 +376,7 @@ func TestExtractClaudeSessionMetadataFromFile(t *testing.T) {
 				t.Fatalf("failed to write temp file: %v", err)
 			}
 
-			result := extractClaudeSessionMetadataFromFile(tmpFile)
+			result := headMetadata(tmpFile, extractClaudeMetadata)
 			if result.Summary != tt.expectedSummary {
 				t.Errorf("Summary = %q, want %q", result.Summary, tt.expectedSummary)
 			}
@@ -389,8 +387,8 @@ func TestExtractClaudeSessionMetadataFromFile(t *testing.T) {
 	}
 }
 
-func TestExtractClaudeSessionMetadataFromFile_NonexistentFile(t *testing.T) {
-	result := extractClaudeSessionMetadataFromFile("/nonexistent/path/file.jsonl")
+func TestHeadMetadataClaude_NonexistentFile(t *testing.T) {
+	result := headMetadata("/nonexistent/path/file.jsonl", extractClaudeMetadata)
 	if result.Summary != "" || result.FirstUserMessage != "" {
 		t.Errorf("Expected empty result for nonexistent file, got Summary=%q, FirstUserMessage=%q",
 			result.Summary, result.FirstUserMessage)
@@ -509,7 +507,7 @@ func TestSanitizeText(t *testing.T) {
 	}
 }
 
-func TestExtractClaudeSessionMetadataFromFile_LongContent(t *testing.T) {
+func TestHeadMetadataClaude_LongContent(t *testing.T) {
 	longMessage := strings.Repeat("a", 5000) // 5KB message, above 4KB limit
 	content := `{"type":"user","message":{"content":"` + longMessage + `"}}`
 
@@ -519,7 +517,7 @@ func TestExtractClaudeSessionMetadataFromFile_LongContent(t *testing.T) {
 		t.Fatalf("failed to write temp file: %v", err)
 	}
 
-	result := extractClaudeSessionMetadataFromFile(tmpFile)
+	result := headMetadata(tmpFile, extractClaudeMetadata)
 	expectedLen := types.MaxMetadataFieldLength / 2 // 4KB
 	if len(result.FirstUserMessage) != expectedLen {
 		t.Errorf("Expected FirstUserMessage length %d, got %d", expectedLen, len(result.FirstUserMessage))

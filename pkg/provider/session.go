@@ -1,12 +1,16 @@
 package provider
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/ConfabulousDev/confab/pkg/types"
 )
 
@@ -32,6 +36,92 @@ func readHeadLines(path string) ([]string, error) {
 		lines = append(lines, scanner.Text())
 	}
 	return lines, scanner.Err()
+}
+
+// headMetadata reads the head of path and applies extract. Open failures
+// yield empty metadata; scan errors log a Warn and still parse what was read.
+func headMetadata(path string, extract func([]string) SessionMetadata) SessionMetadata {
+	lines, err := readHeadLines(path)
+	if err != nil && lines != nil {
+		logger.Warn("Error reading transcript %s during metadata extraction: %v", path, err)
+	}
+	return extract(lines)
+}
+
+// sessionFile is one transcript candidate found by walkSessionFiles.
+type sessionFile struct {
+	id, path string
+	d        os.DirEntry
+}
+
+// walkSessionFiles walks root and returns every file idOf accepts, in WalkDir
+// (lexical) order. It never reads file content. A missing root returns nil
+// with no warning. Per-path access errors are logged, collected, and reported
+// once to stderr via reportSkippedPaths(op), where op is "scan" or "search".
+func walkSessionFiles(root, op string, idOf func(path string, d os.DirEntry) (string, bool)) []sessionFile {
+	if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var files []sessionFile
+	var skippedPaths []string
+	// The callback never returns an error, so neither does WalkDir.
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			logger.Warn("Failed to access path during %s: %s: %v", op, path, err)
+			skippedPaths = append(skippedPaths, path)
+			return nil
+		}
+		if id, ok := idOf(path, d); ok {
+			files = append(files, sessionFile{id: id, path: path, d: d})
+		}
+		return nil
+	})
+	reportSkippedPaths(skippedPaths, op)
+	return files
+}
+
+// findSessionFile resolves a full or partial session ID to the one file under
+// root whose idOf-derived ID has that prefix. It matches on filenames only and
+// never reads transcript content.
+func findSessionFile(root, partialID string, idOf func(path string, d os.DirEntry) (string, bool)) (string, string, error) {
+	var matches []sessionFile
+	for _, f := range walkSessionFiles(root, "search", idOf) {
+		if strings.HasPrefix(f.id, partialID) {
+			matches = append(matches, f)
+		}
+	}
+	m, err := uniqueMatch(partialID, matches)
+	if err != nil {
+		return "", "", err
+	}
+	return m.id, m.path, nil
+}
+
+// uniqueMatch returns the single element of matches, or the shared partial-ID
+// error every provider's FindSessionByID reports: not found for none,
+// ambiguous for more than one.
+func uniqueMatch[T any](partialID string, matches []T) (T, error) {
+	var zero T
+	switch len(matches) {
+	case 0:
+		return zero, fmt.Errorf("session not found: %q", partialID)
+	case 1:
+		return matches[0], nil
+	default:
+		return zero, fmt.Errorf("ambiguous session ID %q matches %d sessions", partialID, len(matches))
+	}
+}
+
+// reportSkippedPaths prints a user-friendly warning about paths that couldn't be accessed.
+func reportSkippedPaths(skippedPaths []string, operation string) {
+	if len(skippedPaths) == 0 {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "\n⚠ Warning: Could not access %d path(s) during %s:\n", len(skippedPaths), operation)
+	for _, p := range skippedPaths {
+		fmt.Fprintf(os.Stderr, "  - %s\n", p)
+	}
+	fmt.Fprintf(os.Stderr, "Check permissions or see logs at ~/.confab/logs/confab.log\n\n")
 }
 
 // TruncateUTF8 returns s truncated so its byte length is at most maxBytes,

@@ -257,9 +257,6 @@ func (p Codex) findRolloutByID(partialID string, userOnly bool) (string, string,
 	if err != nil {
 		return "", "", err
 	}
-	if _, err := os.Stat(sessionsDir); os.IsNotExist(err) {
-		return "", "", fmt.Errorf("session not found: %s", partialID)
-	}
 
 	type rolloutMatch struct {
 		id   string
@@ -274,21 +271,21 @@ func (p Codex) findRolloutByID(partialID string, userOnly bool) (string, string,
 	if err != nil {
 		return "", "", fmt.Errorf("failed to walk Codex sessions directory: %w", err)
 	}
-	if len(matches) == 0 {
-		return "", "", fmt.Errorf("session not found: %s", partialID)
-	}
-	if len(matches) > 1 {
-		return "", "", fmt.Errorf("ambiguous session ID %q matches %d sessions", partialID, len(matches))
+	// A missing sessionsDir yields no matches (walkRollouts skips walk
+	// errors), so uniqueMatch reports it as not found.
+	match, err := uniqueMatch(partialID, matches)
+	if err != nil {
+		return "", "", err
 	}
 
-	info, err := p.ReadSessionInfo(matches[0].path)
+	info, err := p.ReadSessionInfo(match.path)
 	if err != nil {
 		return "", "", err
 	}
 	if userOnly && !info.IsUserSession() {
-		return "", "", fmt.Errorf("session not found: %s", partialID)
+		return "", "", fmt.Errorf("session not found: %q", partialID)
 	}
-	return matches[0].id, matches[0].path, nil
+	return match.id, match.path, nil
 }
 
 // walkRollouts visits every Codex rollout JSONL file under root, invoking fn

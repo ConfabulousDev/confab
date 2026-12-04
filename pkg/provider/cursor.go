@@ -12,7 +12,6 @@ import (
 
 	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/hookconfig"
-	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/ConfabulousDev/confab/pkg/types"
 )
 
@@ -409,27 +408,22 @@ func (p Cursor) ScanSessions() ([]SessionInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to get projects directory: %w", err)
 	}
-	if _, err := os.Stat(projectsDir); os.IsNotExist(err) {
-		return nil, nil
-	}
 
 	var sessions []SessionInfo
-	var skippedPaths []string
-	err = filepath.WalkDir(projectsDir, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			logger.Warn("Failed to access path during scan: %s: %v", path, walkErr)
-			skippedPaths = append(skippedPaths, path)
-			return nil
+	for _, f := range walkSessionFiles(projectsDir, "scan", cursorSessionID) {
+		info, err := f.d.Info()
+		if err != nil {
+			continue
 		}
-		if session := parseCursorSessionFromPath(path, d); session != nil {
-			sessions = append(sessions, *session)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to walk projects directory: %w", err)
+		meta := headMetadata(f.path, extractCursorMetadata)
+		sessions = append(sessions, SessionInfo{
+			SessionID:        f.id,
+			TranscriptPath:   f.path,
+			ModTime:          info.ModTime(),
+			SizeBytes:        info.Size(),
+			FirstUserMessage: meta.FirstUserMessage,
+		})
 	}
-	reportSkippedPaths(skippedPaths, "scan")
 
 	sort.Slice(sessions, func(i, j int) bool {
 		return sessions[i].ModTime.Before(sessions[j].ModTime)
@@ -438,80 +432,31 @@ func (p Cursor) ScanSessions() ([]SessionInfo, error) {
 }
 
 // FindSessionByID resolves a full or partial Cursor session ID to its full ID
-// and transcript path (prefix match, mirroring the other providers). Walk-up is
-// identity for Cursor (subagents fire their own hooks). Returns an error on
-// no-match or ambiguous prefix.
+// and transcript path (prefix match on filenames, mirroring the other
+// providers). Walk-up is identity for Cursor (subagents fire their own hooks).
+// Returns an error on no-match or ambiguous prefix.
 func (p Cursor) FindSessionByID(partialID string) (string, string, error) {
 	projectsDir, err := p.ProjectsDir()
 	if err != nil {
 		return "", "", err
 	}
-
-	var matches []SessionInfo
-	var skippedPaths []string
-	err = filepath.WalkDir(projectsDir, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			logger.Warn("Failed to access path during search: %s: %v", path, walkErr)
-			skippedPaths = append(skippedPaths, path)
-			return nil
-		}
-		session := parseCursorSessionFromPath(path, d)
-		if session != nil && strings.HasPrefix(session.SessionID, partialID) {
-			matches = append(matches, *session)
-		}
-		return nil
-	})
-	if err != nil {
-		logger.Warn("Failed to walk projects directory: %v", err)
-	}
-	reportSkippedPaths(skippedPaths, "search")
-
-	if len(matches) == 0 {
-		return "", "", fmt.Errorf("session not found: %s", partialID)
-	}
-	if len(matches) > 1 {
-		return "", "", fmt.Errorf("ambiguous session ID '%s' matches %d sessions", partialID, len(matches))
-	}
-	return matches[0].SessionID, matches[0].TranscriptPath, nil
+	return findSessionFile(projectsDir, partialID, cursorSessionID)
 }
 
-// parseCursorSessionFromPath checks whether a path is a top-level Cursor
-// session transcript and, if so, returns its SessionInfo with the first user
-// message extracted. A session transcript lives at
+// cursorSessionID reports whether path is a top-level Cursor session
+// transcript and, if so, its session ID. A session transcript lives at
 // .../agent-transcripts/<id>/<id>.jsonl, so the file basename (sans .jsonl)
 // must equal its parent directory name. This excludes subagent files (nested
 // under .../subagents/, whose parent dir is "subagents") and any stray files.
-func parseCursorSessionFromPath(path string, d os.DirEntry) *SessionInfo {
+func cursorSessionID(path string, d os.DirEntry) (string, bool) {
 	if d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
-		return nil
+		return "", false
 	}
 	sessionID := strings.TrimSuffix(d.Name(), ".jsonl")
 	if filepath.Base(filepath.Dir(path)) != sessionID {
-		return nil
+		return "", false
 	}
-	info, err := d.Info()
-	if err != nil {
-		return nil
-	}
-	meta := extractCursorSessionMetadataFromFile(path)
-	return &SessionInfo{
-		SessionID:        sessionID,
-		TranscriptPath:   path,
-		ModTime:          info.ModTime(),
-		SizeBytes:        info.Size(),
-		FirstUserMessage: meta.FirstUserMessage,
-	}
-}
-
-// extractCursorSessionMetadataFromFile reads the head of a transcript file and
-// returns its first user message. Open failures degrade silently (empty
-// metadata); scan errors log a warning but whatever was read is still parsed.
-func extractCursorSessionMetadataFromFile(transcriptPath string) SessionMetadata {
-	lines, err := readHeadLines(transcriptPath)
-	if err != nil && lines != nil {
-		logger.Warn("Error reading transcript %s during metadata extraction: %v", transcriptPath, err)
-	}
-	return extractCursorMetadata(lines)
+	return sessionID, true
 }
 
 // hooksPath returns <stateDir>/hooks.json — the user-level Cursor hooks file
