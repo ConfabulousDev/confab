@@ -16,6 +16,10 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+// DefaultTimeout is the request timeout for API calls (validation, sync
+// uploads, retrieval, and so on).
+const DefaultTimeout = 30 * time.Second
+
 const (
 	// compressionThreshold is the minimum payload size to compress.
 	// Below this, compression overhead isn't worth it.
@@ -34,19 +38,9 @@ const (
 
 // maxResponseSize is the maximum size of an HTTP response body we'll read.
 // Prevents OOM from malicious or buggy servers sending unbounded responses.
-// It is a var (not const) so tests can lower it via
-// SetMaxResponseSizeForTest. Do not mutate from production code.
+// It is a var (not const) so this package's tests can lower it. Do not
+// mutate from production code.
 var maxResponseSize int64 = 32 * 1024 * 1024 // 32MB
-
-// SetMaxResponseSizeForTest temporarily lowers the response-size cap so
-// tests can exercise the limit without allocating 32MB of memory.
-// Returns a restore function that callers should defer.
-// Intended for test code only — do not call from production.
-func SetMaxResponseSizeForTest(n int64) (restore func()) {
-	prev := maxResponseSize
-	maxResponseSize = n
-	return func() { maxResponseSize = prev }
-}
 
 // maxStreamSize caps a body GetRawToWriter streams to its writer. The body
 // never sits in memory, so this only guards the writer's destination (disk,
@@ -125,11 +119,25 @@ func NewClient(cfg *config.UploadConfig, timeout time.Duration) (*Client, error)
 	}, nil
 }
 
-// DoJSON performs an HTTP request with JSON body and parses JSON response
+// newRequest builds a request to the backend path with the Authorization and
+// User-Agent headers every call carries.
+func (c *Client) newRequest(method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequest(method, c.cfg.BackendURL+path, body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+	if userAgent != "" {
+		req.Header.Set("User-Agent", userAgent)
+	}
+	return req, nil
+}
+
+// doJSON performs an HTTP request with JSON body and parses JSON response
 // Automatically sets Content-Type, Authorization, and handles error responses.
 // Payloads larger than 1KB are compressed with zstd.
 // Retries with exponential backoff on 429 (rate limited) responses.
-func (c *Client) DoJSON(method, path string, reqBody, respBody interface{}) error {
+func (c *Client) doJSON(method, path string, reqBody, respBody interface{}) error {
 	// Marshal and compress request body once (for retries)
 	var payload []byte
 	var contentEncoding string
@@ -151,7 +159,6 @@ func (c *Client) DoJSON(method, path string, reqBody, respBody interface{}) erro
 		}
 	}
 
-	url := c.cfg.BackendURL + path
 	backoff := initialBackoff
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
@@ -161,22 +168,15 @@ func (c *Client) DoJSON(method, path string, reqBody, respBody interface{}) erro
 			bodyReader = bytes.NewReader(payload)
 		}
 
-		// Create request
-		req, err := http.NewRequest(method, url, bodyReader)
+		req, err := c.newRequest(method, path, bodyReader)
 		if err != nil {
-			return fmt.Errorf("failed to create request: %w", err)
+			return err
 		}
-
-		// Set headers
 		if reqBody != nil {
 			req.Header.Set("Content-Type", "application/json")
 			if contentEncoding != "" {
 				req.Header.Set("Content-Encoding", contentEncoding)
 			}
-		}
-		req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
-		if userAgent != "" {
-			req.Header.Set("User-Agent", userAgent)
 		}
 
 		// Execute request
@@ -235,35 +235,28 @@ func (c *Client) DoJSON(method, path string, reqBody, respBody interface{}) erro
 
 // Get performs a GET request with JSON response parsing
 func (c *Client) Get(path string, respBody interface{}) error {
-	return c.DoJSON("GET", path, nil, respBody)
+	return c.doJSON("GET", path, nil, respBody)
 }
 
 // Post performs a POST request with JSON body and response
 func (c *Client) Post(path string, reqBody, respBody interface{}) error {
-	return c.DoJSON("POST", path, reqBody, respBody)
+	return c.doJSON("POST", path, reqBody, respBody)
 }
 
 // Patch performs a PATCH request with JSON body and response
 func (c *Client) Patch(path string, reqBody, respBody interface{}) error {
-	return c.DoJSON("PATCH", path, reqBody, respBody)
+	return c.doJSON("PATCH", path, reqBody, respBody)
 }
 
 // GetRawToWriter performs a GET request and streams the response body to w.
-// Unlike Get/DoJSON, this does not attempt JSON unmarshaling — it copies the
+// Unlike Get/doJSON, this does not attempt JSON unmarshaling — it copies the
 // raw response bytes directly. Handles auth and error status mapping, but does
 // not retry on 429 (retrying a stream would produce corrupt output since
 // partial data from the first attempt is already written to w).
 func (c *Client) GetRawToWriter(path string, w io.Writer) error {
-	url := c.cfg.BackendURL + path
-
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := c.newRequest("GET", path, nil)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
-	if userAgent != "" {
-		req.Header.Set("User-Agent", userAgent)
+		return err
 	}
 
 	resp, err := c.httpClient.Do(req)

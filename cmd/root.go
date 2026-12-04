@@ -5,8 +5,8 @@ import (
 	"io"
 	"os"
 
+	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/logger"
-	"github.com/ConfabulousDev/confab/pkg/loginit"
 	"github.com/spf13/cobra"
 )
 
@@ -24,13 +24,28 @@ the backend for retrieval, search, and analytics.`,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		// Initialize logger for all commands (except --help which doesn't run this)
 		logger.Init()
-		// Apply log level from config
-		loginit.ApplyLogLevel()
+		applyLogLevel()
 	},
 	PersistentPostRun: func(cmd *cobra.Command, args []string) {
 		// Close logger after all commands
 		logger.Close()
 	},
+}
+
+// applyLogLevel reads log_level from the upload config and applies it to the
+// logger. It does nothing if the config can't be read, and logs a warning and
+// keeps the default level if log_level is unrecognized.
+func applyLogLevel() {
+	cfg, err := config.GetUploadConfig()
+	if err != nil {
+		return
+	}
+	level, err := config.ParseLogLevel(cfg.LogLevel)
+	if err != nil {
+		logger.Warn("Invalid log_level in config: %v", err)
+		return
+	}
+	logger.Get().SetLevel(level)
 }
 
 func Execute() {

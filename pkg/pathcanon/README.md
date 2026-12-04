@@ -8,7 +8,7 @@ it without an import cycle.
 
 | File | Role |
 |------|------|
-| `pathcanon.go` | `CanonicalDir(dir)` — tilde-expand → `Abs` → `Clean` → `EvalSymlinks` (falling back to the lexical form when the path can't be resolved). Returns `""` unchanged (callers use `""` for "the default dir", which has no filesystem identity). |
+| `pathcanon.go` | `CanonicalDir(dir)` — tilde-expand → `Abs` → `Clean` → `EvalSymlinks` (falling back to the lexical form when the path can't be resolved). Returns `""` unchanged (callers use `""` for "the default dir", which has no filesystem identity). `ExpandTilde(p)` — the tilde step on its own (`~` or `~/…` → home; `~user` and other forms unchanged); errors only when expansion is needed and the home dir is unknown (`CanonicalDir` then keeps the path as written). Also used by `confab install --dest`. |
 
 ## Why
 

@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ConfabulousDev/confab/pkg/provider"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -270,7 +270,7 @@ func printListTable(rows []listRow, opts listOptions) {
 		if !opts.wide {
 			localID, confabID = shortSessionID(r.Provider, localID), shortConfabID(confabID)
 		}
-		title := utils.TruncateEnd(r.Title, titleCap)
+		title := truncateCell(r.Title, titleCap)
 		if title == "" {
 			title = "-"
 		}
@@ -361,6 +361,38 @@ func idPrefix(id string, n int) string {
 		return id
 	}
 	return string([]rune(id)[:n])
+}
+
+// displayID shortens id for a progress message: its 8-rune prefix, plus "..."
+// only when that cut something.
+func displayID(id string) string {
+	if short := idPrefix(id, defaultIDWidth); short != id {
+		return short + "..."
+	}
+	return id
+}
+
+// truncateCell prepares a string for one table cell: it collapses every run
+// of whitespace (including newlines) to a single space, trims the ends, drops
+// other control characters, and then keeps at most maxLen runes, ending in
+// "..." when it had to cut. It counts runes, not bytes, so it never splits a
+// multi-byte character. maxLen below 4 is treated as 4.
+func truncateCell(s string, maxLen int) string {
+	if maxLen < 4 {
+		maxLen = 4
+	}
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && !unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = oneLine(s)
+	runes := []rune(s)
+	if len(runes) <= maxLen {
+		return s
+	}
+	return string(runes[:maxLen-3]) + "..."
 }
 
 // oneLine collapses every run of whitespace in s to one space, so an error

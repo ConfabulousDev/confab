@@ -377,6 +377,56 @@ func TestShortSessionID(t *testing.T) {
 	}
 }
 
+// Spec: displayID shortens an id for a progress message to its 8-rune prefix
+// plus "...", and only adds "..." when it actually cut something.
+func TestDisplayID(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"aaaaaaaa-1111-1111-1111-111111111111", "aaaaaaaa..."},
+		{"123456789", "12345678..."},
+		{"12345678", "12345678"},
+		{"abc", "abc"},
+		{"", ""},
+		{"修复认证错误并添加测试", "修复认证错误并添..."},
+	}
+	for _, tt := range tests {
+		if got := displayID(tt.in); got != tt.want {
+			t.Errorf("displayID(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+// Spec: truncateCell prepares a string for one table cell: whitespace runs
+// collapse to one space, other control characters are dropped, and the result
+// keeps at most maxLen runes, ending in "..." when cut. maxLen below 4 is 4.
+func TestTruncateCell(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		maxLen   int
+		expected string
+	}{
+		{"short string unchanged", "Fix bug", 50, "Fix bug"},
+		{"long string truncated with ellipsis", "This is a very long title that exceeds the maximum length", 30, "This is a very long title t..."},
+		{"exact length unchanged", "Exactly thirty characters!!!!", 29, "Exactly thirty characters!!!!"},
+		{"empty string", "", 30, ""},
+		{"very small maxLen uses minimum of 4", "Hello world", 2, "H..."},
+		{"counts runes not bytes so CJK under the cap is unchanged", "修复认证错误", 6, "修复认证错误"},
+		{"truncates CJK on a rune boundary", "修复认证错误并添加测试", 7, "修复认证..."},
+		{"never splits an emoji", "🚀🚀🚀🚀🚀🚀", 5, "🚀🚀..."},
+		{"collapses newlines and runs of whitespace to single spaces", "  first line\n\nsecond\tline  ", 50, "first line second line"},
+		{"collapses whitespace before measuring", "a\n\n\n\n\n\nb", 4, "a b"},
+		{"drops control characters that would corrupt a table row", "red\x1b[31m alert\x07", 50, "red[31m alert"},
+		{"whitespace only becomes empty", " \n\t ", 10, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := truncateCell(tt.input, tt.maxLen); got != tt.expected {
+				t.Errorf("truncateCell(%q, %d) = %q, want %q", tt.input, tt.maxLen, got, tt.expected)
+			}
+		})
+	}
+}
+
 // TestPrintListTable_ColumnsAligned asserts each column is as wide as its
 // widest value (a 12-char Codex LOCAL ID widens the column past the 8-char
 // header) and every row's cells start under their headers.

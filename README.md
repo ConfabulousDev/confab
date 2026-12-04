@@ -211,7 +211,7 @@ Each package has a README with extension guides, invariants, and design decision
 
 - [`cmd/`](cmd/README.md) — CLI commands and hook handlers
 - [`pkg/`](pkg/README.md) — Package index and dependency map
-  - [`confabpath`](pkg/confabpath/README.md), [`config`](pkg/config/README.md), [`daemon`](pkg/daemon/README.md), [`git`](pkg/git/README.md), [`hookconfig`](pkg/hookconfig/README.md), [`http`](pkg/http/README.md), [`logger`](pkg/logger/README.md), [`loginit`](pkg/loginit/README.md), [`pathcanon`](pkg/pathcanon/README.md), [`provider`](pkg/provider/README.md), [`redactor`](pkg/redactor/README.md), [`sync`](pkg/sync/README.md), [`types`](pkg/types/README.md), [`utils`](pkg/utils/README.md)
+  - [`confabpath`](pkg/confabpath/README.md), [`config`](pkg/config/README.md), [`daemon`](pkg/daemon/README.md), [`git`](pkg/git/README.md), [`hookconfig`](pkg/hookconfig/README.md), [`http`](pkg/http/README.md), [`logger`](pkg/logger/README.md), [`pathcanon`](pkg/pathcanon/README.md), [`provider`](pkg/provider/README.md), [`redactor`](pkg/redactor/README.md), [`sync`](pkg/sync/README.md), [`types`](pkg/types/README.md)
 
 See also [`CLAUDE.md`](CLAUDE.md) for AI-oriented architecture notes and development practices.
 

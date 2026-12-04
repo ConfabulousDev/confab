@@ -6,7 +6,7 @@ HTTP client with zstd compression, proxy support, retry logic, and typed errors.
 
 | File | Role |
 |------|------|
-| `client.go` | `Client` struct, `DoJSON` method, compression, retries, error handling |
+| `client.go` | `Client` struct, `newRequest` (shared URL + auth/User-Agent headers), `doJSON`, compression, retries, error handling |
 
 ## Key API
 
@@ -15,9 +15,8 @@ client := http.NewClient(cfg, timeout)
 err := client.Post("/api/v1/sync/chunk", reqBody, &respBody)
 ```
 
-- **`NewClient(cfg, timeout)`** — Creates client with zstd encoder and timeout, on `net/http`'s shared `DefaultTransport`.
-- **`DoJSON(method, path, reqBody, respBody)`** — Core method: marshals JSON, optionally compresses, sends request, handles retries/errors, unmarshals response.
-- **`Get` / `Post` / `Patch`** — Convenience wrappers around `DoJSON`.
+- **`NewClient(cfg, timeout)`** — Creates client with zstd encoder and timeout, on `net/http`'s shared `DefaultTransport`. Callers pass `DefaultTimeout` (30s) for API calls.
+- **`Get` / `Post` / `Patch`** — JSON calls through the unexported `doJSON`: marshals JSON, optionally compresses, sends the request, handles retries/errors, unmarshals the response.
 - **`GetRawToWriter(path, w)`** — Streaming GET that writes the raw response body to `w`. Used by `confab session download` for large transcript files. Body is streamed (never buffered) and capped at `maxStreamSize` (1GiB): a body over the cap is an error, never a silent truncation (kata wvn0). On any error the destination may be left partially populated, so callers should treat the output as incomplete on error.
 - **`SetUserAgent(ua)`** — Package-level function, must be called once at startup (from `main.go`).
 - **`BuildUserAgent(version)`** — Constructs the canonical user-agent string from a version.
@@ -49,7 +48,7 @@ Callers use `errors.Is(err, http.ErrUnauthorized)` to handle specific cases.
 
 The TLS 1.2 floor comes from Go's client default: with `MinVersion` unset, `crypto/tls` refuses anything older, and the GODEBUG that could revert this is removed in the go.mod toolchain (1.27). Plain `http://` backend URLs are allowed (local development).
 
-**Never log payloads.** `DoJSON` logs payload byte counts but never the content. Payloads contain transcript data which may include sensitive information even after redaction.
+**Never log payloads.** `doJSON` logs payload byte counts but never the content. Payloads contain transcript data which may include sensitive information even after redaction.
 
 ## How to Extend
 

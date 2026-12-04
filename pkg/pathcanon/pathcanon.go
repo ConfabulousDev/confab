@@ -13,6 +13,7 @@
 package pathcanon
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +31,10 @@ func CanonicalDir(dir string) string {
 		return ""
 	}
 
-	expanded := expandTilde(dir)
+	expanded, err := ExpandTilde(dir)
+	if err != nil {
+		expanded = dir // no home dir: canonicalize the path as written
+	}
 
 	// Lexical absolute form is the floor we always return; symlink
 	// resolution only refines it when the path actually resolves.
@@ -46,18 +50,17 @@ func CanonicalDir(dir string) string {
 	return lexical
 }
 
-// expandTilde replaces a leading "~" (alone or followed by a separator) with
-// the user's home directory. Other forms (e.g. "~user") are left untouched.
-func expandTilde(p string) string {
+// ExpandTilde replaces a leading "~" (alone or followed by a separator) with
+// the user's home directory. Other forms (e.g. "~user") are returned
+// unchanged. It errors only when p needs expanding and the home directory is
+// unknown, so a caller never ends up with a literal "~" path.
+func ExpandTilde(p string) (string, error) {
 	if p != "~" && !strings.HasPrefix(p, "~/") && !strings.HasPrefix(p, "~"+string(os.PathSeparator)) {
-		return p
+		return p, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return p
+		return "", fmt.Errorf("failed to get home directory: %w", err)
 	}
-	if p == "~" {
-		return home
-	}
-	return filepath.Join(home, p[1:])
+	return filepath.Join(home, p[1:]), nil
 }

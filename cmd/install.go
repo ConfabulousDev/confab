@@ -9,6 +9,7 @@ import (
 
 	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/logger"
+	"github.com/ConfabulousDev/confab/pkg/pathcanon"
 	"github.com/spf13/cobra"
 )
 
@@ -48,14 +49,10 @@ func runInstall(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Expand ~ if present
-	if strings.HasPrefix(destDir, "~/") {
-		homeDir, err := os.UserHomeDir()
-		if err != nil {
-			logger.Error("Failed to get home directory: %v", err)
-			return fmt.Errorf("failed to get home directory: %w", err)
-		}
-		destDir = filepath.Join(homeDir, destDir[2:])
+	destDir, err = pathcanon.ExpandTilde(destDir)
+	if err != nil {
+		logger.Error("Failed to expand install directory: %v", err)
+		return err
 	}
 
 	destPath := filepath.Join(destDir, "confab")

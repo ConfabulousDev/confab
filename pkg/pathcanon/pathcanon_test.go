@@ -37,6 +37,43 @@ func TestCanonicalDirTilde(t *testing.T) {
 	}
 }
 
+// TestExpandTilde: a leading "~" alone or followed by a separator becomes
+// the home dir; every other form is returned unchanged.
+func TestExpandTilde(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	tests := []struct{ in, want string }{
+		{"~", home},
+		{"~/bin", filepath.Join(home, "bin")},
+		{"~/", home},
+		{"/abs/path", "/abs/path"},
+		{"rel/path", "rel/path"},
+		{"~user/bin", "~user/bin"},
+		{"a/~/b", "a/~/b"},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		got, err := ExpandTilde(tt.in)
+		if err != nil || got != tt.want {
+			t.Errorf("ExpandTilde(%q) = (%q, %v), want (%q, nil)", tt.in, got, err, tt.want)
+		}
+	}
+}
+
+// TestExpandTildeNoHome: with no home dir, a tilde path is an error (never a
+// literal "~" path), and a path without a tilde still needs no home dir.
+func TestExpandTildeNoHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	t.Setenv("home", "")
+	if got, err := ExpandTilde("~/bin"); err == nil {
+		t.Errorf("ExpandTilde(\"~/bin\") with no home = (%q, nil), want an error", got)
+	}
+	if got, err := ExpandTilde("/abs"); err != nil || got != "/abs" {
+		t.Errorf("ExpandTilde(\"/abs\") with no home = (%q, %v), want (\"/abs\", nil)", got, err)
+	}
+}
+
 // TestCanonicalDirSymlink: a symlinked dir and its real target must
 // canonicalize to the same string (EvalSymlinks both ends). This is the
 // core de-risk for the derivation matching contract.

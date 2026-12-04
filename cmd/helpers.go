@@ -7,7 +7,6 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/config"
 	confabhttp "github.com/ConfabulousDev/confab/pkg/http"
 	"github.com/ConfabulousDev/confab/pkg/provider"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 )
 
 // newAuthedClient builds an authenticated client against the default/top-level
@@ -28,7 +27,7 @@ func newAuthedClientForBinding(b config.Binding) (*confabhttp.Client, error) {
 		return nil, err
 	}
 
-	client, err := confabhttp.NewClient(cfg, utils.DefaultHTTPTimeout)
+	client, err := confabhttp.NewClient(cfg, confabhttp.DefaultTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create HTTP client: %w", err)
 	}

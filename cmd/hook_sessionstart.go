@@ -13,7 +13,6 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/daemon"
 	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/ConfabulousDev/confab/pkg/provider"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -95,7 +94,7 @@ func sessionStartFromReader(r io.Reader, w io.Writer) error {
 	}
 
 	fmt.Fprintf(os.Stderr, "Provider: %s\nSession:  %s\n",
-		p.Name(), utils.TruncateSecret(launch.ExternalID, 8, 0))
+		p.Name(), displayID(launch.ExternalID))
 	if launch.TranscriptPath != "" {
 		fmt.Fprintf(os.Stderr, "Path:     %s\n", launch.TranscriptPath)
 	}

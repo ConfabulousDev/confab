@@ -46,7 +46,6 @@ go test -run TestName ./pkg/daemon/...  # Run a single test
 - **pkg/opencodetest/**: Test fixture builder for the OpenCode SQLite schema. `NewDB(t)` writes a fresh `<t.TempDir()>/opencode.db` with real production tables + indices; `AddSession` / `AddMessage` / `AddPart` chain to seed rows; `UpdateMessage` rewrites a row in place (e.g. a streaming assistant message settling). Shape helpers (`UserTextMessage`, `AssistantMessageFinished`, `TextPart`, `ToolPartCompleted`, …) keep tests declarative. No vendored DB file — every test seeds at runtime.
 - **pkg/codextest/**: Reusable Codex SQLite + sessions-tree fixture builder used by tests in `pkg/provider`, `pkg/sync`, `pkg/daemon`, and `cmd`.
 - **pkg/confabpath/**: Stdlib-only leaf with `Dir()` / `Subpath(...)` helpers for `~/.confab`. Used everywhere local state paths get built so the home-dir lookup and join happen identically.
-- **pkg/loginit/**: Startup-time orchestration that reads `log_level` from upload config and applies it to the logger. Lives in its own package so `pkg/config` and `pkg/logger` don't have to depend on each other.
 
 ## Backend
 

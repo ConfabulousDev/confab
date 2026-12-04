@@ -60,3 +60,30 @@ func TestRunInstall_DefaultDirCopiesRunningBinary(t *testing.T) {
 		t.Error("installed binary differs from the running binary")
 	}
 }
+
+// --dest expands a leading tilde, including a bare "~" (the old hand-rolled
+// expansion only handled "~/").
+func TestRunInstall_DestExpandsTilde(t *testing.T) {
+	for _, tt := range []struct{ dest, wantDir string }{
+		{"~", ""},
+		{"~/bin", "bin"},
+	} {
+		t.Run(tt.dest, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			installDest = tt.dest
+			t.Cleanup(func() { installDest = "" })
+
+			captureStdout(t, func() {
+				if err := runInstall(installCmd, nil); err != nil {
+					t.Fatalf("runInstall: %v", err)
+				}
+			})
+
+			dest := filepath.Join(home, tt.wantDir, "confab")
+			if _, err := os.Stat(dest); err != nil {
+				t.Errorf("--dest %s: binary missing at %s: %v", tt.dest, dest, err)
+			}
+		})
+	}
+}

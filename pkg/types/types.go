@@ -248,24 +248,7 @@ func (c *CursorToolUseHookInput) ToolOutput() (CursorToolOutput, bool) {
 // postToolUse hook payload. Like ReadCursorHookInput it requires a safe
 // session_id (used in derived filesystem paths); tool_output is optional.
 func ReadCursorToolUseHookInput(r io.Reader) (*CursorToolUseHookInput, error) {
-	data, err := io.ReadAll(io.LimitReader(r, MaxJSONLLineSize))
-	if err != nil {
-		return nil, fmt.Errorf("failed to read input: %w", err)
-	}
-
-	var input CursorToolUseHookInput
-	if err := json.Unmarshal(data, &input); err != nil {
-		return nil, fmt.Errorf("failed to parse cursor tool-use hook input: %w", err)
-	}
-
-	if input.SessionID == "" {
-		return nil, fmt.Errorf("session_id is required")
-	}
-	if err := ValidateSessionID(input.SessionID); err != nil {
-		return nil, err
-	}
-
-	return &input, nil
+	return ReadHookInput(r, "cursor tool-use hook input", func(i *CursorToolUseHookInput) string { return i.SessionID })
 }
 
 // CursorToolUseResponse is the JSON response Cursor expects from a preToolUse
