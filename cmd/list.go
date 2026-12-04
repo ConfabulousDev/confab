@@ -369,7 +369,7 @@ func formatDuration(d time.Duration) string {
 
 func init() {
 	listCmd.Flags().StringVarP(&listSince, "since", "s", "", "Only sessions active within this long ago (e.g. 2w, 5d, 12h, 30m)")
-	listCmd.Flags().StringVar(&listProviderName, "provider", "", "Only this provider's sessions (claude-code, codex, cursor, or opencode); default: all detected providers")
+	listCmd.Flags().StringVar(&listProviderName, "provider", "", "Only this provider's sessions ("+provider.NamesHelp()+"); default: all detected providers")
 	listCmd.Flags().BoolVar(&listLocal, "local", false, "List only sessions on this machine (don't contact the backend)")
 	listCmd.Flags().BoolVar(&listWide, "wide", false, "Show full IDs and titles up to 120 characters")
 	rootCmd.AddCommand(listCmd)

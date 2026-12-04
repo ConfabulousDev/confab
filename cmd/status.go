@@ -65,11 +65,7 @@ func printBackendSection() {
 // printProviderSections renders one block per registered provider in
 // fixed registry order.
 func printProviderSections() {
-	for _, name := range provider.OrderedNames() {
-		p, err := provider.Get(name)
-		if err != nil {
-			continue
-		}
+	for _, p := range provider.All() {
 		printProviderBlock(p)
 	}
 }

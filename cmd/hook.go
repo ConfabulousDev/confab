@@ -80,6 +80,6 @@ func init() {
 	// (see pkg/hookconfig/claude.go), but OLD installs predating that migration
 	// invoke `confab hook session-start` with no flag. Retaining this default
 	// keeps those installs working until enough releases pass to drop it.
-	hookCmd.PersistentFlags().StringVar(&hookProviderName, "provider", provider.NameClaudeCode, "Provider for hook input (claude-code, codex, opencode, or cursor)")
+	hookCmd.PersistentFlags().StringVar(&hookProviderName, "provider", provider.NameClaudeCode, "Provider for hook input ("+provider.NamesHelp()+")")
 	rootCmd.AddCommand(hookCmd)
 }

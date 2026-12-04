@@ -1286,8 +1286,8 @@ func TestRunSetup_AutoDetect_None(t *testing.T) {
 	if !strings.Contains(output, "Detected providers: (none)") {
 		t.Fatalf("expected `Detected providers: (none)`, got:\n%s", output)
 	}
-	if !strings.Contains(output, "No supported providers") {
-		t.Fatalf("expected terse no-provider warning, got:\n%s", output)
+	if !strings.Contains(output, "No supported providers ("+provider.NamesHelp()+")") {
+		t.Fatalf("expected terse no-provider warning listing the registry names, got:\n%s", output)
 	}
 	if !strings.Contains(output, "Auth saved, but no hooks were installed") {
 		t.Fatalf("expected auth-only warning copy, got:\n%s", output)

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/ConfabulousDev/confab/pkg/provider"
@@ -73,13 +74,16 @@ func TestHooksRemoveTargetsAllProviders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hooksRemoveTargets: %v", err)
 	}
-	got := make(map[string]bool)
-	for _, p := range targets {
-		got[p.Name()] = true
+	if got, want := providerNames(targets), provider.OrderedNames(); !slices.Equal(got, want) {
+		t.Errorf("hooksRemoveTargets = %v, want every provider in registry order %v", got, want)
 	}
-	for _, want := range []string{provider.NameClaudeCode, provider.NameCodex, provider.NameCursor} {
-		if !got[want] {
-			t.Errorf("hooksRemoveTargets missing %q; got %v", want, got)
-		}
+}
+
+// providerNames returns the providers' names in order.
+func providerNames(ps []provider.Provider) []string {
+	names := make([]string, len(ps))
+	for i, p := range ps {
+		names[i] = p.Name()
 	}
+	return names
 }

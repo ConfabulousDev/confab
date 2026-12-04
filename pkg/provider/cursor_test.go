@@ -469,9 +469,6 @@ func TestCursorReadSessionHookInput_RequiresTranscriptPath(t *testing.T) {
 	}
 }
 
-// Compile-time interface satisfaction (mirrors provider_test.go).
-var _ Provider = Cursor{}
-
 func TestCursorName(t *testing.T) {
 	if got := (Cursor{}).Name(); got != NameCursor {
 		t.Errorf("Name() = %q, want %q", got, NameCursor)

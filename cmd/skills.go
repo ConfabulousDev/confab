@@ -137,7 +137,7 @@ func skillsRemoveTargets() ([]provider.Provider, error) {
 }
 
 func init() {
-	skillsCmd.PersistentFlags().StringVar(&skillsProviderName, "provider", "", "Provider (claude-code, codex, opencode, or cursor); required for show, defaults to detected providers for add and all providers for remove")
+	skillsCmd.PersistentFlags().StringVar(&skillsProviderName, "provider", "", "Provider ("+provider.NamesHelp()+"); required for show, defaults to detected providers for add and all providers for remove")
 	skillsShowCmd.Flags().StringVar(&skillsShowConfigDir, "config-dir", "", "Render the instructions for the backend bound to this Claude Code config dir (claude-code only)")
 	rootCmd.AddCommand(skillsCmd)
 	skillsCmd.AddCommand(skillsAddCmd)
