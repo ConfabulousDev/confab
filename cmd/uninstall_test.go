@@ -372,7 +372,7 @@ func TestSetupClearsSyncDisabled(t *testing.T) {
 
 	_, configPath := setupSetupTestEnv(t)
 	resetSetupProviderName(t)
-	seedConfigAt(t, configPath, config.UploadConfig{BackendURL: server, APIKey: "cfb_existing-key-12345678", SyncDisabled: true})
+	writeConfigFile(t, configPath, config.UploadConfig{BackendURL: server, APIKey: "cfb_existing-key-12345678", SyncDisabled: true})
 
 	cmd := &cobra.Command{}
 	cmd.Flags().String("backend-url", server, "")

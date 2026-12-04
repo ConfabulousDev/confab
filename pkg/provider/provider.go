@@ -11,7 +11,7 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/config"
 )
 
-// ErrNoProvider is returned by Get/NormalizeName when the provider name is
+// ErrNoProvider is returned by Get when the provider name is
 // empty. The empty name used to silently alias to claude-code; that fallback
 // was a correctness hazard now that multiple providers exist (kata frm7), so
 // callers must pass a concrete provider name (or route through DetectInstalled).
@@ -300,8 +300,8 @@ type Provider interface {
 	AnnotateChunk(c ChunkView, sentFirstUserMessage bool, redact func(string) string) AnnotationResult
 
 	// ScanSessions returns the user-initiated sessions discoverable on
-	// disk for this provider, sorted oldest first. Subagent rollouts and
-	// other non-user transcripts are filtered out.
+	// disk for this provider, in no particular order (callers sort).
+	// Subagent rollouts and other non-user transcripts are filtered out.
 	ScanSessions() ([]SessionInfo, error)
 
 	// FindSessionByID resolves a full or partial session ID to its full
@@ -392,25 +392,14 @@ func GetWithDir(name, dir string) (Provider, error) {
 	if dir == "" {
 		return Get(name)
 	}
-	canonicalName, err := NormalizeName(name)
+	p, err := Get(name)
 	if err != nil {
 		return nil, err
 	}
-	switch canonicalName {
+	switch p.Name() {
 	case NameClaudeCode:
 		return ClaudeCode{configDirOverride: dir}, nil
 	default:
-		return nil, fmt.Errorf("custom --config-dir is not yet supported for provider %q", canonicalName)
+		return nil, fmt.Errorf("custom --config-dir is not yet supported for provider %q", p.Name())
 	}
-}
-
-// NormalizeName returns the canonical provider name. Backed by the
-// registry so it can't drift from the Provider list. An empty name returns
-// ErrNoProvider via Get (no implicit claude-code fallback; kata frm7).
-func NormalizeName(name string) (string, error) {
-	p, err := Get(name)
-	if err != nil {
-		return "", err
-	}
-	return p.Name(), nil
 }

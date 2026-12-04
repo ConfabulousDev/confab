@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ConfabulousDev/confab/pkg/config"
 )
 
 const retroTestTranscript = "<transcript>\n<user>Hello</user>\n</transcript>"
@@ -45,9 +47,7 @@ func seedRetroConfig(t *testing.T, backendURL string) string {
 	t.Helper()
 	tmpDir := t.TempDir()
 	cfgPath := filepath.Join(tmpDir, "config.json")
-	if err := os.WriteFile(cfgPath, []byte(`{"backend_url":"`+backendURL+`","api_key":"test-key"}`), 0600); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
+	writeConfigFile(t, cfgPath, config.UploadConfig{BackendURL: backendURL, APIKey: "test-key"})
 	t.Setenv("CONFAB_CONFIG_PATH", cfgPath)
 	tempRoot := filepath.Join(tmpDir, "tmp")
 	if err := os.MkdirAll(tempRoot, 0o755); err != nil {

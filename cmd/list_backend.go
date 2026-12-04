@@ -6,10 +6,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ConfabulousDev/confab/pkg/config"
 	confabhttp "github.com/ConfabulousDev/confab/pkg/http"
 	pkgsync "github.com/ConfabulousDev/confab/pkg/sync"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 )
 
 // ownedSession is one row of GET /api/v1/sessions/owned (confab-web e6e0).
@@ -45,16 +43,12 @@ var errSessionListUnsupported = errors.New("backend does not support session lis
 // inclusive) are passed to the backend as filters. It probes the session_list
 // capability first and returns errSessionListUnsupported when it is absent.
 func fetchOwnedSessions(providerName string, since time.Time) ([]ownedSession, error) {
-	cfg, err := config.EnsureAuthenticatedFor(config.Binding{IsDefault: true})
+	client, err := newAuthedClient()
 	if err != nil {
 		return nil, err
 	}
 
-	capsClient, err := pkgsync.NewClient(cfg)
-	if err != nil {
-		return nil, err
-	}
-	caps, err := capsClient.Capabilities()
+	caps, err := pkgsync.WrapClient(client).Capabilities()
 	if errors.Is(err, confabhttp.ErrSessionNotFound) {
 		return nil, errSessionListUnsupported
 	}
@@ -63,11 +57,6 @@ func fetchOwnedSessions(providerName string, since time.Time) ([]ownedSession, e
 	}
 	if !caps.SessionList {
 		return nil, errSessionListUnsupported
-	}
-
-	client, err := confabhttp.NewClient(cfg, utils.DefaultHTTPTimeout)
-	if err != nil {
-		return nil, err
 	}
 
 	q := url.Values{}

@@ -1,9 +1,10 @@
 package cmd
 
 import (
+	"cmp"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -88,26 +89,19 @@ func listSessions(opts listOptions) error {
 	if err != nil {
 		return err
 	}
-	if opts.providerName != "" {
-		p, err := provider.Get(opts.providerName)
-		if err != nil {
-			return err
-		}
-		opts.providerName = p.Name()
+	var cutoff time.Time // zero: no time filter
+	if window > 0 {
+		cutoff = time.Now().Add(-window)
 	}
 
-	local, err := scanLocalSessions(opts.providerName, opts.since)
+	local, err := scanLocalSessions(opts.providerName, cutoff)
 	if err != nil {
 		return err
 	}
 
 	var remote []ownedSession
 	if !opts.local {
-		var since time.Time
-		if window > 0 {
-			since = time.Now().Add(-window)
-		}
-		remote, err = fetchOwnedSessions(opts.providerName, since)
+		remote, err = fetchOwnedSessions(opts.providerName, cutoff)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "backend sessions unavailable (%s); showing local only\n", oneLine(err.Error()))
 			remote = nil
@@ -132,13 +126,13 @@ func listSessions(opts listOptions) error {
 }
 
 // scanLocalSessions scans the named provider, or every detected provider when
-// providerName is "", keeping sessions active within since. A named provider's
-// scan error fails the command; a detected provider's is a one-line warning on
-// stderr, and the other providers still list.
-func scanLocalSessions(providerName, since string) ([]localSession, error) {
-	names := provider.DetectInstalled()
-	if providerName != "" {
-		names = []string{providerName}
+// providerName is "", keeping sessions last modified after cutoff (zero keeps
+// all). A named provider's scan error fails the command; a detected provider's
+// is a one-line warning on stderr, and the other providers still list.
+func scanLocalSessions(providerName string, cutoff time.Time) ([]localSession, error) {
+	names := []string{providerName}
+	if providerName == "" {
+		names = provider.DetectInstalled()
 	}
 
 	var out []localSession
@@ -147,8 +141,9 @@ func scanLocalSessions(providerName, since string) ([]localSession, error) {
 		if err != nil {
 			return nil, err
 		}
-		sessions, err := scanAndFilterSessions(p, since)
+		sessions, err := p.ScanSessions()
 		if err != nil {
+			err = fmt.Errorf("failed to scan sessions: %w", err)
 			if providerName != "" {
 				return nil, err
 			}
@@ -156,7 +151,9 @@ func scanLocalSessions(providerName, since string) ([]localSession, error) {
 			continue
 		}
 		for _, s := range sessions {
-			out = append(out, localSession{Provider: p.Name(), Info: s})
+			if cutoff.IsZero() || s.ModTime.After(cutoff) {
+				out = append(out, localSession{Provider: p.Name(), Info: s})
+			}
 		}
 	}
 	return out, nil
@@ -168,7 +165,9 @@ type joinKey struct{ provider, externalID string }
 
 // joinSessions full-outer-joins local and backend sessions on (provider,
 // external_id). A matched row takes the backend title when it has one and the
-// later of the two activity times. Rows sort by last activity, newest first.
+// later of the two activity times. Rows sort by last activity, newest first;
+// ties break by provider in registry order, then local ID, then confab ID, so
+// the order never depends on scan or backend order.
 func joinSessions(local []localSession, remote []ownedSession) []listRow {
 	rows := make([]listRow, 0, len(local)+len(remote))
 	byKey := make(map[joinKey][]int, len(local))
@@ -218,10 +217,27 @@ func joinSessions(local []localSession, remote []ownedSession) []listRow {
 		}
 	}
 
-	sort.SliceStable(rows, func(i, j int) bool {
-		return rows[i].LastActivity.After(rows[j].LastActivity)
+	slices.SortFunc(rows, func(a, b listRow) int {
+		return cmp.Or(
+			b.LastActivity.Compare(a.LastActivity),
+			cmp.Compare(providerRank(a.Provider), providerRank(b.Provider)),
+			cmp.Compare(a.Provider, b.Provider),
+			cmp.Compare(a.LocalID, b.LocalID),
+			cmp.Compare(a.ConfabID, b.ConfabID),
+		)
 	})
 	return rows
+}
+
+// providerRank is name's position in the provider registry; a name the
+// registry doesn't know (a backend row from a newer CLI) sorts after all of
+// them.
+func providerRank(name string) int {
+	names := provider.OrderedNames()
+	if i := slices.Index(names, name); i >= 0 {
+		return i
+	}
+	return len(names)
 }
 
 // localTitle is a local session's title: its summary, else its first user

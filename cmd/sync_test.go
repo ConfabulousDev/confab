@@ -645,3 +645,14 @@ func TestListAllStates(t *testing.T) {
 		t.Errorf("expected 2 states, got %d", len(states))
 	}
 }
+
+// The daemon is spawned only as `hook session-start --bg-daemon`, so
+// `sync start` carries no --bg-daemon compat flag (kata ebyr).
+func TestSyncStartHasNoBgDaemonFlag(t *testing.T) {
+	if f := syncStartCmd.Flags().Lookup("bg-daemon"); f != nil {
+		t.Errorf("sync start must not register --bg-daemon, found %+v", f)
+	}
+	if hookSessionStartCmd.Flags().Lookup("bg-daemon") == nil {
+		t.Error("hook session-start must keep --bg-daemon: the daemon spawn uses it")
+	}
+}

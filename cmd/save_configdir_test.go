@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"os"
@@ -17,19 +16,6 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/pathcanon"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 )
-
-// seedConfigAt writes an UploadConfig to a fixed config path (so a single test
-// can both seed bindings and have the runtime read them back).
-func seedConfigAt(t *testing.T, path string, cfg config.UploadConfig) {
-	t.Helper()
-	data, err := json.Marshal(cfg)
-	if err != nil {
-		t.Fatalf("marshal config: %v", err)
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
-}
 
 // TestSave_ConfigDir_RoutesToBoundBackend: `save --provider claude-code
 // --config-dir C1` uploads to the backend stored under that binding, not the
@@ -57,7 +43,7 @@ func TestSave_ConfigDir_RoutesToBoundBackend(t *testing.T) {
 
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	t.Setenv("CONFAB_CONFIG_PATH", cfgPath)
-	seedConfigAt(t, cfgPath, config.UploadConfig{
+	writeConfigFile(t, cfgPath, config.UploadConfig{
 		BackendURL: defaultSrv.URL,
 		APIKey:     "cfb_default_11111111111",
 		Bindings: map[string]map[string]config.BindingCreds{
@@ -87,7 +73,7 @@ func TestSave_ConfigDir_RoutesToBoundBackend(t *testing.T) {
 func TestSave_ConfigDir_RequiresProvider(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	t.Setenv("CONFAB_CONFIG_PATH", cfgPath)
-	seedConfigAt(t, cfgPath, config.UploadConfig{
+	writeConfigFile(t, cfgPath, config.UploadConfig{
 		BackendURL: "https://default.example",
 		APIKey:     "cfb_default_11111111111",
 	})
@@ -105,7 +91,7 @@ func TestSave_ConfigDir_NonClaudeProviderRejected(t *testing.T) {
 	canonDir := pathcanon.CanonicalDir(customDir)
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	t.Setenv("CONFAB_CONFIG_PATH", cfgPath)
-	seedConfigAt(t, cfgPath, config.UploadConfig{
+	writeConfigFile(t, cfgPath, config.UploadConfig{
 		BackendURL: "https://default.example",
 		APIKey:     "cfb_default_11111111111",
 		Bindings: map[string]map[string]config.BindingCreds{
@@ -150,7 +136,7 @@ func TestSave_NoConfigDir_UsesDefaultBinding(t *testing.T) {
 func TestSave_ConfigDir_NoBindingSurfaced(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	t.Setenv("CONFAB_CONFIG_PATH", cfgPath)
-	seedConfigAt(t, cfgPath, config.UploadConfig{
+	writeConfigFile(t, cfgPath, config.UploadConfig{
 		BackendURL: "https://default.example",
 		APIKey:     "cfb_default_11111111111",
 	})

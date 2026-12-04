@@ -82,16 +82,16 @@ func saveSessionsForProvider(cfg *config.UploadConfig, p provider.Provider, sess
 		cwd := p.DefaultCWD(transcriptPath)
 		fmt.Printf("Uploading session %s\n", utils.TruncateSecret(fullID, 8, 0))
 
-		result := uploadSingleSession(cfg, p.Name(), fullID, transcriptPath, cwd)
-		if result.Error != nil {
-			fmt.Fprintf(os.Stderr, "  Error uploading: %v\n", result.Error)
+		chunks, unmatched, err := uploadSingleSession(cfg, p.Name(), fullID, transcriptPath, cwd)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "  Error uploading: %v\n", err)
 			failed++
 		} else {
-			fmt.Printf("  ✓ Uploaded (%d chunks)\n", result.FilesUploaded)
+			fmt.Printf("  ✓ Uploaded (%d chunks)\n", chunks)
 		}
-		if n := len(result.Unmatched); n > 0 {
+		if n := len(unmatched); n > 0 {
 			fmt.Printf("  ⚠ %d file(s) on the backend weren't found locally and weren't updated: %s\n",
-				n, strings.Join(result.Unmatched, ", "))
+				n, strings.Join(unmatched, ", "))
 		}
 	}
 	if failed > 0 {
@@ -100,22 +100,11 @@ func saveSessionsForProvider(cfg *config.UploadConfig, p provider.Provider, sess
 	return nil
 }
 
-// UploadResult contains the result of uploading a single session.
-type UploadResult struct {
-	SessionID     string
-	InternalID    string
-	FilesUploaded int
-	// Unmatched lists backend-known files that weren't found locally, so
-	// their new lines (if any) weren't uploaded. Set after SyncAll, even
-	// when SyncAll returned an error.
-	Unmatched []string
-	Error     error
-}
-
-// uploadSingleSession runs the sync engine for one session.
-func uploadSingleSession(cfg *config.UploadConfig, providerName, sessionID, transcriptPath, cwd string) UploadResult {
-	result := UploadResult{SessionID: sessionID}
-
+// uploadSingleSession runs the sync engine for one session and returns the
+// number of chunks uploaded. unmatched lists backend-known files that weren't
+// found locally, so their new lines (if any) weren't uploaded; it is set once
+// SyncAll has run, even when SyncAll returned an error.
+func uploadSingleSession(cfg *config.UploadConfig, providerName, sessionID, transcriptPath, cwd string) (chunks int, unmatched []string, err error) {
 	engine, err := sync.New(cfg, sync.EngineConfig{
 		Provider:       providerName,
 		ExternalID:     sessionID,
@@ -123,33 +112,21 @@ func uploadSingleSession(cfg *config.UploadConfig, providerName, sessionID, tran
 		CWD:            cwd,
 	})
 	if err != nil {
-		result.Error = err
-		return result
+		return 0, nil, err
 	}
-
 	if err := engine.Init(); err != nil {
-		result.Error = err
-		return result
+		return 0, nil, err
 	}
 
 	// OpenCode offline save (t6d5): wire the descendant registrar so SyncAll's
 	// DiscoverDescendants materializes + registers the subagent tree as agent
 	// sidechains (parity with live capture). No-op for other providers.
 	if err := setupOpencodeSaveEngine(engine, providerName); err != nil {
-		result.Error = err
-		return result
+		return 0, nil, err
 	}
 
-	result.InternalID = engine.SessionID()
-
-	chunks, err := engine.SyncAll()
-	result.Unmatched = engine.UnmatchedBackendFiles()
-	if err != nil {
-		result.Error = err
-		return result
-	}
-	result.FilesUploaded = chunks
-	return result
+	chunks, err = engine.SyncAll()
+	return chunks, engine.UnmatchedBackendFiles(), err
 }
 
 func init() {

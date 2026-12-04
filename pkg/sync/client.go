@@ -23,9 +23,13 @@ func NewClient(cfg *config.UploadConfig) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{
-		httpClient: httpClient,
-	}, nil
+	return WrapClient(httpClient), nil
+}
+
+// WrapClient returns a sync API client that sends through an existing HTTP
+// client, so a caller already holding one doesn't build a second.
+func WrapClient(httpClient *http.Client) *Client {
+	return &Client{httpClient: httpClient}
 }
 
 // InitMetadata contains optional metadata for session initialization

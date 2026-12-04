@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,29 +16,13 @@ import (
 // testBackendURL is the backend URL used in tests
 const testBackendURL = "https://test.example.com"
 
-// setupTestState creates a daemon state file for testing and returns a cleanup function.
-// It creates the state in a temp directory by overriding HOME.
-// Also creates a config file with a test backend URL.
-func setupTestState(t *testing.T, claudeSessionID, confabSessionID string) func() {
+// setupTestState points HOME at a fresh temp dir and writes a test config
+// (backend testBackendURL) plus a claude-code daemon state file mapping
+// claudeSessionID to confabSessionID.
+func setupTestState(t *testing.T, claudeSessionID, confabSessionID string) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 
-	// Create temp home directory
-	tempHome, err := os.MkdirTemp("", "confab-test-home-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp home: %v", err)
-	}
-
-	// Save original HOME and set new one
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tempHome)
-
-	// Create state directory
-	stateDir := filepath.Join(tempHome, ".confab", "sync")
-	if err := os.MkdirAll(stateDir, 0755); err != nil {
-		t.Fatalf("Failed to create state dir: %v", err)
-	}
-
-	// Create config with backend URL
 	cfg := &config.UploadConfig{
 		BackendURL: testBackendURL,
 		APIKey:     "cfb_test_key_for_testing_purposes_only",
@@ -48,17 +31,10 @@ func setupTestState(t *testing.T, claudeSessionID, confabSessionID string) func(
 		t.Fatalf("Failed to save test config: %v", err)
 	}
 
-	// Create state with ConfabSessionID
 	state := daemon.NewStateForProvider(provider.NameClaudeCode, claudeSessionID, "/fake/transcript.jsonl", "/fake/cwd", 0)
 	state.ConfabSessionID = confabSessionID
 	if err := state.Save(); err != nil {
 		t.Fatalf("Failed to save test state: %v", err)
-	}
-
-	// Return cleanup function
-	return func() {
-		os.Setenv("HOME", origHome)
-		os.RemoveAll(tempHome)
 	}
 }
 
@@ -215,8 +191,7 @@ func TestHandlePreToolUse_GitCommitWithoutTrailer(t *testing.T) {
 	confabSessionID := "confab-session-456"
 
 	// Set up test state with Confabulous Code session ID
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	input := types.ClaudeHookInput{
 		SessionID:     claudeSessionID,
@@ -261,8 +236,7 @@ func TestHandlePreToolUse_GitCommitWithTrailer(t *testing.T) {
 
 	// Set up test state with Confabulous Code session ID (must be before
 	// formatSessionURL)
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	sessionURL, err := formatSessionURL(confabSessionID, testBackendURL)
 	if err != nil {
@@ -477,8 +451,7 @@ func TestHandlePreToolUse_PRCreateWithoutLink(t *testing.T) {
 	confabSessionID := "confab-session-456"
 
 	// Set up test state with Confabulous Code session ID
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	input := types.ClaudeHookInput{
 		SessionID:     claudeSessionID,
@@ -523,8 +496,7 @@ func TestHandlePreToolUse_PRCreateWithLink(t *testing.T) {
 
 	// Set up test state with Confabulous Code session ID (must be before
 	// formatSessionURL)
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	sessionURL, err := formatSessionURL(confabSessionID, testBackendURL)
 	if err != nil {
@@ -594,8 +566,7 @@ func TestHandlePreToolUse_MCPGitHubPRWithoutLink(t *testing.T) {
 	confabSessionID := "confab-session-456"
 
 	// Set up test state with Confabulous Code session ID
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	input := types.ClaudeHookInput{
 		SessionID:     claudeSessionID,
@@ -646,8 +617,7 @@ func TestHandlePreToolUse_MCPGitHubPRWithLink(t *testing.T) {
 
 	// Set up test state with Confabulous Code session ID (must be before
 	// formatSessionURL)
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	sessionURL, err := formatSessionURL(confabSessionID, testBackendURL)
 	if err != nil {
@@ -725,8 +695,7 @@ func TestHandlePreToolUse_MCPGitHubPRNoBody(t *testing.T) {
 	confabSessionID := "confab-session-456"
 
 	// Set up test state with Confabulous Code session ID
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	// MCP tool call without body field - should still request link
 	input := types.ClaudeHookInput{
@@ -771,8 +740,7 @@ func TestHandlePreToolUse_PRCreateWithMarker(t *testing.T) {
 	claudeSessionID := "claude-session-123"
 	confabSessionID := "confab-session-456"
 
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	input := types.ClaudeHookInput{
 		SessionID:     claudeSessionID,
@@ -810,8 +778,7 @@ func TestHandlePreToolUse_GitCommitWithMarker(t *testing.T) {
 	claudeSessionID := "claude-session-123"
 	confabSessionID := "confab-session-456"
 
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	input := types.ClaudeHookInput{
 		SessionID:     claudeSessionID,
@@ -849,8 +816,7 @@ func TestHandlePreToolUse_MarkerWithoutSpaceNotAccepted(t *testing.T) {
 	claudeSessionID := "claude-session-123"
 	confabSessionID := "confab-session-456"
 
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	// #confab-linked (no space) must NOT be accepted as the marker
 	input := types.ClaudeHookInput{
@@ -915,8 +881,7 @@ func TestHandlePreToolUse_BareMarkerWithoutTokenNotAccepted(t *testing.T) {
 	claudeSessionID := "claude-session-123"
 	confabSessionID := "confab-session-456"
 
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	// A bare "# confab-linked" with no random token must NOT certify — this is
 	// what guards against an incidental mention of the marker in a PR body (e.g.
@@ -955,8 +920,7 @@ func TestHandlePreToolUse_PRDenyMessageIncludesMarkerOption(t *testing.T) {
 	claudeSessionID := "claude-session-123"
 	confabSessionID := "confab-session-456"
 
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	input := types.ClaudeHookInput{
 		SessionID:     claudeSessionID,
@@ -994,8 +958,7 @@ func TestHandlePreToolUse_CommitDenyMessageIncludesMarkerOption(t *testing.T) {
 	claudeSessionID := "claude-session-123"
 	confabSessionID := "confab-session-456"
 
-	cleanup := setupTestState(t, claudeSessionID, confabSessionID)
-	defer cleanup()
+	setupTestState(t, claudeSessionID, confabSessionID)
 
 	input := types.ClaudeHookInput{
 		SessionID:     claudeSessionID,

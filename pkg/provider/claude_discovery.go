@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/ConfabulousDev/confab/pkg/types"
@@ -21,9 +20,9 @@ const claudeUUIDLength = 36
 
 var htmlTagRegex = regexp.MustCompile(`<[^>]*>`)
 
-// ScanSessions walks ~/.claude/projects/ and returns all user sessions
-// sorted oldest first. Permission errors per path are reported to stderr
-// and don't fail the scan.
+// ScanSessions walks ~/.claude/projects/ and returns all user sessions, in no
+// particular order. Permission errors per path are reported to stderr and
+// don't fail the scan.
 func (p ClaudeCode) ScanSessions() ([]SessionInfo, error) {
 	projectsDir, err := p.ProjectsDir()
 	if err != nil {
@@ -48,10 +47,6 @@ func (p ClaudeCode) ScanSessions() ([]SessionInfo, error) {
 			FirstUserMessage: meta.FirstUserMessage,
 		})
 	}
-
-	sort.Slice(sessions, func(i, j int) bool {
-		return sessions[i].ModTime.Before(sessions[j].ModTime)
-	})
 
 	return sessions, nil
 }
