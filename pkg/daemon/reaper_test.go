@@ -21,8 +21,8 @@ func setupReaperEnv(t *testing.T) string {
 	return tmpHome
 }
 
-// seedState writes a state file with the given fields. provider may be
-// empty (legacy Claude layout) or one of the known provider names.
+// seedState writes a state file with the given fields under a known
+// provider's namespace.
 func seedState(t *testing.T, providerName, externalID string, pid int, startedAt time.Time) *State {
 	t.Helper()
 	s := NewStateForProvider(providerName, externalID, "/tmp/transcript.jsonl", "/tmp/cwd", pid)
@@ -133,5 +133,37 @@ func TestReapStaleStatesDeletesInboxToo(t *testing.T) {
 	}
 	if _, err := os.Stat(s.InboxPath); !os.IsNotExist(err) {
 		t.Errorf("inbox file %s should be removed alongside state; stat err=%v", s.InboxPath, err)
+	}
+}
+
+// TestReapStaleStatesLeavesLegacyFlatFilesAlone asserts the reaper neither
+// counts nor touches a pre-v0.16 flat ~/.confab/sync/<id>.json (and its flat
+// inbox), even with a dead PID: flat files are invisible to the daemon
+// package since the legacy layout was retired (kata szqt D1).
+func TestReapStaleStatesLeavesLegacyFlatFilesAlone(t *testing.T) {
+	home := setupReaperEnv(t)
+	syncDir := filepath.Join(home, ".confab", "sync")
+	statePath := filepath.Join(syncDir, "flat-dead.json")
+	inboxPath := filepath.Join(syncDir, "flat-dead.inbox.jsonl")
+	body := `{"external_id":"flat-dead","transcript_path":"/t.jsonl","cwd":"/cwd","pid":999995,"inbox_path":"` +
+		inboxPath + `","started_at":"2026-01-01T00:00:00Z"}`
+	if err := os.WriteFile(statePath, []byte(body), 0o600); err != nil {
+		t.Fatalf("write flat state: %v", err)
+	}
+	if err := os.WriteFile(inboxPath, []byte(`{"type":"placeholder"}`+"\n"), 0o600); err != nil {
+		t.Fatalf("write flat inbox: %v", err)
+	}
+
+	reaped, err := ReapStaleStates()
+	if err != nil {
+		t.Fatalf("ReapStaleStates: %v", err)
+	}
+	if reaped != 0 {
+		t.Errorf("reaped = %d, want 0 (flat files are not daemon state)", reaped)
+	}
+	for _, p := range []string{statePath, inboxPath} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("legacy flat file %s was touched by the reaper: %v", p, err)
+		}
 	}
 }

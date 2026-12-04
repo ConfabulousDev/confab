@@ -286,7 +286,7 @@ func TestEngine_SyncAll_AppliesSummaryLinksFromAnnotateChunk(t *testing.T) {
 		t.Fatalf("AnnotateChunk call count = %d, want 1", got)
 	}
 
-	if got := len(mock.summaryRequests); got != 2 {
+	if got := len(mock.summaryRequests()); got != 2 {
 		t.Fatalf("UpdateSessionSummary call count = %d, want 2 — engine dropped SummaryLinks", got)
 	}
 	want := map[string]string{
@@ -294,7 +294,7 @@ func TestEngine_SyncAll_AppliesSummaryLinksFromAnnotateChunk(t *testing.T) {
 		"prev-session-bbb": "second",
 	}
 	got := map[string]string{}
-	for _, req := range mock.summaryRequests {
+	for _, req := range mock.summaryRequests() {
 		got[req.ExternalID] = req.Summary
 	}
 	for id, summary := range want {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -43,75 +42,41 @@ func NewStateForProvider(provider, externalID, transcriptPath, cwd string, paren
 	}
 }
 
-func legacyStatePath(externalID string) (string, error) {
-	return confabpath.Subpath("sync", externalID+".json")
-}
-
-// GetStatePathForProvider returns the namespaced state file path.
+// GetStatePathForProvider returns the state file path,
+// ~/.confab/sync/<provider>/<id>.json. An empty provider is
+// provider.ErrNoProvider: the pre-v0.16 flat layout is retired.
 func GetStatePathForProvider(provider, externalID string) (string, error) {
 	if provider == "" {
-		return legacyStatePath(externalID)
+		return "", providerpkg.ErrNoProvider
 	}
 	return confabpath.Subpath("sync", provider, externalID+".json")
 }
 
-func legacyInboxPath(externalID string) (string, error) {
-	return confabpath.Subpath("sync", externalID+".inbox.jsonl")
-}
-
-// GetInboxPathForProvider returns the namespaced inbox file path.
+// GetInboxPathForProvider returns the inbox file path,
+// ~/.confab/sync/<provider>/<id>.inbox.jsonl. An empty provider is
+// provider.ErrNoProvider.
 func GetInboxPathForProvider(provider, externalID string) (string, error) {
 	if provider == "" {
-		return legacyInboxPath(externalID)
+		return "", providerpkg.ErrNoProvider
 	}
 	return confabpath.Subpath("sync", provider, externalID+".inbox.jsonl")
 }
 
-// GetSyncDir returns the path to the sync state directory
-func GetSyncDir() (string, error) {
-	return confabpath.Subpath("sync")
-}
-
-// LoadStateForProvider reads a provider-namespaced state file. Claude Code falls
-// back to the legacy flat path so old daemons and existing hooks keep working.
+// LoadStateForProvider reads a provider's state file. It returns (nil, nil)
+// when the file does not exist.
 func LoadStateForProvider(provider, externalID string) (*State, error) {
-	if provider == "" {
-		path, err := legacyStatePath(externalID)
-		if err != nil {
-			return nil, err
-		}
-		return loadStateAt(path)
-	}
-
 	path, err := GetStatePathForProvider(provider, externalID)
 	if err != nil {
 		return nil, err
 	}
-
 	state, err := loadStateAt(path)
-	if err != nil {
+	if err != nil || state == nil {
 		return nil, err
 	}
-	if state != nil {
-		if state.Provider == "" {
-			state.Provider = provider
-		}
-		if provider == providerpkg.NameClaudeCode && !state.IsDaemonRunning() {
-			legacyState, legacyErr := LoadStateForProvider("", externalID)
-			if legacyErr != nil {
-				return nil, legacyErr
-			}
-			if legacyState != nil && legacyState.IsDaemonRunning() {
-				return legacyState, nil
-			}
-		}
-		return state, nil
+	if state.Provider == "" {
+		state.Provider = provider
 	}
-
-	if provider == providerpkg.NameClaudeCode {
-		return LoadStateForProvider("", externalID)
-	}
-	return nil, nil
+	return state, nil
 }
 
 func loadStateAt(path string) (*State, error) {
@@ -205,11 +170,6 @@ func (s *State) IsDaemonRunning() bool {
 	return isProcessRunning(s.PID)
 }
 
-// IsParentRunning checks if the parent Claude Code process is still alive
-func (s *State) IsParentRunning() bool {
-	return isProcessRunning(s.ParentPID)
-}
-
 // isProcessRunning checks if a process with the given PID is still alive
 func isProcessRunning(pid int) bool {
 	if pid <= 0 {
@@ -226,9 +186,11 @@ func isProcessRunning(pid int) bool {
 	return err == nil
 }
 
-// ListAllStates returns all active sync states
+// ListAllStates returns the state files of every provider, read from each
+// subdirectory of ~/.confab/sync. Files directly under ~/.confab/sync (the
+// pre-v0.16 flat layout) are ignored.
 func ListAllStates() ([]*State, error) {
-	syncDir, err := GetSyncDir()
+	syncDir, err := confabpath.Subpath("sync")
 	if err != nil {
 		return nil, err
 	}
@@ -243,34 +205,16 @@ func ListAllStates() ([]*State, error) {
 
 	var states []*State
 	for _, entry := range entries {
-		if entry.IsDir() {
-			provider := entry.Name()
-			providerDir := filepath.Join(syncDir, provider)
-			providerStates, err := listStatesInDir(providerDir, provider)
-			if err != nil {
-				logger.Debug("Skipping provider state dir %s: %v", provider, err)
-				continue
-			}
-			states = append(states, providerStates...)
+		if !entry.IsDir() {
 			continue
 		}
-
-		if filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-
-		externalID := strings.TrimSuffix(entry.Name(), ".json")
-		state, err := LoadStateForProvider("", externalID)
+		provider := entry.Name()
+		providerStates, err := listStatesInDir(filepath.Join(syncDir, provider), provider)
 		if err != nil {
-			logger.Debug("Skipping invalid state file %s: %v", externalID, err)
+			logger.Debug("Skipping provider state dir %s: %v", provider, err)
 			continue
 		}
-		if state != nil && state.Provider == "" {
-			state.Provider = providerpkg.NameClaudeCode
-		}
-		if state != nil {
-			states = append(states, state)
-		}
+		states = append(states, providerStates...)
 	}
 
 	return states, nil

@@ -6,7 +6,7 @@ Internal packages for the Confabulous Code CLI. Each package has its own README 
 
 | Package | Purpose | Change this when... |
 |---------|---------|---------------------|
-| [backendtest](backendtest/) | Test helper for mock backends: reads zstd-compressed request bodies | Changing how mock backends decode requests |
+| [backendtest](backendtest/) | Test helpers for mock backends: reads zstd-compressed request bodies; `SyncBackend`, the mock sync API shared by the sync and daemon tests | Changing how mock backends decode requests or answer the sync API |
 | [codextest](codextest/) | Reusable Codex SQLite + sessions-tree fixture for tests | Adding new fixture builders for cross-package Codex tests |
 | [opencodetest](opencodetest/) | Reusable OpenCode SQLite fixture for tests (real schema, programmatic seeding, no vendored DB) | Adding new fixture shapes for cross-package OpenCode tests |
 | [confabpath](confabpath/) | `~/.confab` path-builder helpers (`Dir`, `Subpath`) | Adding new top-level confab state files |

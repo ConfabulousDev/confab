@@ -37,7 +37,6 @@ type Engine struct {
 	externalID           string
 	transcriptPath       string
 	cwd                  string
-	initialized          bool
 	sentFirstUserMessage bool
 
 	// model is the session-constant LLM model name (Cursor only; sourced from
@@ -98,43 +97,29 @@ type EngineConfig struct {
 	Model string
 }
 
-// New creates a new sync engine with the given configuration.
-// The engine is not connected to the backend until Init() is called.
+// New creates a new sync engine that talks to the backend in uploadCfg,
+// redacting with uploadCfg.Redaction when enabled. The engine is not
+// connected to the backend until Init() is called.
 func New(uploadCfg *config.UploadConfig, engineCfg EngineConfig) (*Engine, error) {
 	client, err := NewClient(uploadCfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create sync client: %w", err)
 	}
 
-	// Initialize redactor if enabled in config
 	var r *redactor.Redactor
 	if uploadCfg.Redaction != nil && uploadCfg.Redaction.Enabled {
-		var err error
 		r, err = redactor.NewFromConfig(uploadCfg.Redaction)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create redactor: %w", err)
 		}
 	}
 
-	p, err := provider.Get(engineCfg.Provider)
-	if err != nil {
-		return nil, fmt.Errorf("invalid provider %q: %w", engineCfg.Provider, err)
-	}
-
-	return &Engine{
-		backend:        client,
-		redactor:       r,
-		tracker:        NewFileTracker(engineCfg.TranscriptPath),
-		provider:       p,
-		externalID:     engineCfg.ExternalID,
-		transcriptPath: engineCfg.TranscriptPath,
-		cwd:            engineCfg.CWD,
-		model:          engineCfg.Model,
-	}, nil
+	return NewWithBackend(client, r, engineCfg)
 }
 
-// NewWithBackend creates an engine with a preconfigured backend.
-// Test-facing; returns an error if the provider name is invalid.
+// NewWithBackend creates an engine with a preconfigured backend and
+// redactor (nil disables redaction). Returns an error if the provider name
+// is invalid.
 func NewWithBackend(backend Backend, r *redactor.Redactor, engineCfg EngineConfig) (*Engine, error) {
 	p, err := provider.Get(engineCfg.Provider)
 	if err != nil {
@@ -243,10 +228,11 @@ func (e *Engine) Init() error {
 		return err
 	}
 
+	if resp.SessionID == "" {
+		return errors.New("backend init returned an empty session_id")
+	}
 	e.sessionID = resp.SessionID
-	e.initialized = true
-
-	e.applyBackendFiles(resp)
+	e.tracker.InitFromBackendState(resp.Files)
 
 	// Provider-owned root-transcript metadata attachment. Claude is a
 	// no-op; Codex reads session_meta and attaches root rollout metadata
@@ -263,17 +249,9 @@ func (e *Engine) Init() error {
 	return nil
 }
 
-func (e *Engine) applyBackendFiles(resp *InitResponse) {
-	backendState := make(map[string]FileState)
-	for fileName, state := range resp.Files {
-		backendState[fileName] = FileState{LastSyncedLine: state.LastSyncedLine}
-	}
-	e.tracker.InitFromBackendState(backendState)
-}
-
-// IsInitialized returns true if Init() has been called successfully
+// IsInitialized returns true once Init() has obtained a backend session ID.
 func (e *Engine) IsInitialized() bool {
-	return e.initialized
+	return e.sessionID != ""
 }
 
 // SessionID returns the backend session ID (empty if not initialized)
@@ -299,7 +277,7 @@ const maxSyncIterations = 10
 // Returns number of chunks uploaded and the first error encountered (if any).
 // Continues syncing other files even if one file fails.
 func (e *Engine) SyncAll() (int, error) {
-	if !e.initialized {
+	if !e.IsInitialized() {
 		return 0, fmt.Errorf("engine not initialized: call Init() first")
 	}
 
@@ -619,7 +597,7 @@ func logGitRemotes(info *git.GitInfo) {
 // SendSessionEnd sends a session_end event to the backend. A nil ev (OpenCode)
 // or an uninitialized engine is a no-op.
 func (e *Engine) SendSessionEnd(ev *provider.SessionEndEvent, timestamp time.Time) error {
-	if !e.initialized || e.sessionID == "" {
+	if !e.IsInitialized() {
 		return nil // Nothing to send if not initialized
 	}
 
@@ -649,14 +627,6 @@ func (e *Engine) GetSyncStats() map[string]int {
 	return stats
 }
 
-// Reset clears the initialized state, allowing Init to be called again.
-// This is useful when the backend returns an auth error and we need to
-// re-authenticate and re-initialize.
-func (e *Engine) Reset() {
-	e.initialized = false
-	e.sessionID = ""
-}
-
 // refreshStateFromBackend calls Init to get current backend state and updates tracker.
 // This should be called after upload failures to handle cases where the server
 // received data but we didn't get a response (e.g., timeout).
@@ -667,7 +637,7 @@ func (e *Engine) refreshStateFromBackend() error {
 		return err
 	}
 
-	e.applyBackendFiles(resp)
+	e.tracker.InitFromBackendState(resp.Files)
 
 	logger.Info("Refreshed sync state from backend: files=%d", len(resp.Files))
 	return nil

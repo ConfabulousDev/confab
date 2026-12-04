@@ -20,7 +20,7 @@ import (
 )
 
 // These tests verify daemon lifecycle and shutdown behavior via context
-// cancellation and Stop(). They do NOT test OS signal handling (SIGTERM/SIGINT)
+// cancellation. They do NOT test OS signal handling (SIGTERM/SIGINT)
 // because sending real signals affects the entire test process.
 //
 // OS signal handler placement is verified by code review - see Run() in daemon.go
@@ -76,76 +76,6 @@ func TestDaemonStopsOnContextCancel(t *testing.T) {
 	}
 }
 
-// TestDaemonStopsOnStopChannel verifies the daemon exits when Stop() is called.
-func TestDaemonStopsOnStopChannel(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpDir)
-	defer os.Setenv("HOME", origHome)
-
-	transcriptPath := filepath.Join(tmpDir, "transcript.jsonl")
-	os.WriteFile(transcriptPath, []byte(`{"type":"system"}`+"\n"), 0644)
-
-	confabDir := filepath.Join(tmpDir, ".confab")
-	os.MkdirAll(confabDir, 0755)
-	configPath := filepath.Join(confabDir, "config.json")
-	os.WriteFile(configPath, []byte(`{"backend_url":"http://localhost:9999","api_key":"test-key-1234567890"}`), 0600)
-	os.Setenv("CONFAB_CONFIG_PATH", configPath)
-	defer os.Unsetenv("CONFAB_CONFIG_PATH")
-
-	d := New(Config{
-		ExternalID:     "stop-channel-test",
-		TranscriptPath: transcriptPath,
-		CWD:            tmpDir,
-		SyncInterval:   100 * time.Millisecond,
-	})
-
-	ctx := context.Background()
-
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- d.Run(ctx)
-	}()
-
-	time.Sleep(50 * time.Millisecond)
-
-	// Call Stop()
-	d.Stop()
-
-	waitExit(t, errCh, "daemon did not exit on Stop()")
-}
-
-// TestStopIdempotent verifies that Stop() can be called multiple times without panicking.
-func TestStopIdempotent(t *testing.T) {
-	tmpDir := t.TempDir()
-	transcriptPath := filepath.Join(tmpDir, "test-session.jsonl")
-	os.WriteFile(transcriptPath, []byte(`{"type":"user"}`+"\n"), 0644)
-
-	d := New(Config{
-		ExternalID:     "stop-idempotent-test",
-		TranscriptPath: transcriptPath,
-		CWD:            tmpDir,
-		SyncInterval:   100 * time.Millisecond,
-	})
-
-	ctx := context.Background()
-
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- d.Run(ctx)
-	}()
-
-	time.Sleep(50 * time.Millisecond)
-
-	// Call Stop() multiple times - should not panic
-	d.Stop()
-	d.Stop()
-	d.Stop()
-
-	waitExit(t, errCh, "daemon did not exit on Stop()")
-}
-
 // TestWaitForTranscriptRespectsContext verifies waitForTranscript exits on context cancel.
 // This is an internal test to ensure signals/context are checked during the wait loop.
 func TestWaitForTranscriptRespectsContext(t *testing.T) {
@@ -191,51 +121,6 @@ func TestWaitForTranscriptRespectsContext(t *testing.T) {
 		t.Error("expected error when context cancelled during waitForTranscript")
 	}
 	// Should mention context or waiting
-	t.Logf("daemon exited with: %v", err)
-}
-
-// TestWaitForTranscriptRespectsStopChannel verifies waitForTranscript exits on Stop().
-func TestWaitForTranscriptRespectsStopChannel(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpDir)
-	defer os.Setenv("HOME", origHome)
-
-	// DON'T create transcript
-	transcriptPath := filepath.Join(tmpDir, "nonexistent", "transcript.jsonl")
-
-	confabDir := filepath.Join(tmpDir, ".confab")
-	os.MkdirAll(confabDir, 0755)
-	configPath := filepath.Join(confabDir, "config.json")
-	os.WriteFile(configPath, []byte(`{"backend_url":"http://localhost:9999","api_key":"test-key-1234567890"}`), 0600)
-	os.Setenv("CONFAB_CONFIG_PATH", configPath)
-	defer os.Unsetenv("CONFAB_CONFIG_PATH")
-
-	d := New(Config{
-		ExternalID:     "wait-stop-test",
-		TranscriptPath: transcriptPath,
-		CWD:            tmpDir,
-		SyncInterval:   100 * time.Millisecond,
-	})
-
-	ctx := context.Background()
-
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- d.Run(ctx)
-	}()
-
-	// Give daemon time to enter waitForTranscript
-	time.Sleep(100 * time.Millisecond)
-
-	// Stop while waiting for transcript
-	d.Stop()
-
-	err := waitExit(t, errCh, "daemon did not exit when stopped during waitForTranscript")
-	if err == nil {
-		t.Error("expected error when stopped during waitForTranscript")
-	}
 	t.Logf("daemon exited with: %v", err)
 }
 
@@ -385,7 +270,7 @@ func TestInboxCompat_OldHookNewDaemon(t *testing.T) {
 	t.Setenv("HOME", tmpDir)
 	d := &Daemon{
 		externalID: "compat-old-hook",
-		state:      NewStateForProvider("", "compat-old-hook", "/path", "/cwd", 0),
+		state:      NewStateForProvider(provider.NameClaudeCode, "compat-old-hook", "/path", "/cwd", 0),
 	}
 	if err := os.MkdirAll(filepath.Dir(d.state.InboxPath), 0o700); err != nil {
 		t.Fatal(err)
@@ -448,14 +333,13 @@ func TestDaemon_ReadInboxEvents(t *testing.T) {
 	os.Setenv("HOME", tmpDir)
 	defer os.Setenv("HOME", origHome)
 
-	// Create sync dir
-	syncDir := filepath.Join(tmpDir, ".confab", "sync")
-	os.MkdirAll(syncDir, 0755)
-
 	// Create a daemon with state
 	d := &Daemon{
 		externalID: "inbox-read-test",
-		state:      NewStateForProvider("", "inbox-read-test", "/path", "/cwd", 0),
+		state:      NewStateForProvider(provider.NameClaudeCode, "inbox-read-test", "/path", "/cwd", 0),
+	}
+	if err := os.MkdirAll(filepath.Dir(d.state.InboxPath), 0o700); err != nil {
+		t.Fatal(err)
 	}
 
 	// Write some events to inbox
@@ -492,7 +376,7 @@ func TestDaemon_ReadInboxEvents_NoFile(t *testing.T) {
 
 	d := &Daemon{
 		externalID: "no-inbox-test",
-		state:      NewStateForProvider("", "no-inbox-test", "/path", "/cwd", 0),
+		state:      NewStateForProvider(provider.NameClaudeCode, "no-inbox-test", "/path", "/cwd", 0),
 	}
 
 	// Should return nil when inbox doesn't exist
@@ -713,7 +597,7 @@ func TestShutdownTimeout(t *testing.T) {
 	}()
 
 	// Wait for the initial sync to start. Once a chunk request has been served
-	// the main loop is inside its first tick, so the Stop below is only handled
+	// the main loop is inside its first tick, so the cancel below is only handled
 	// after init and that sync have returned: the engine is initialized at
 	// shutdown and the final sync goroutine runs.
 	waitFor(t, func() bool { return chunkCount.Load() > 0 },
@@ -738,7 +622,7 @@ func TestShutdownTimeout(t *testing.T) {
 
 	// Trigger shutdown
 	shutdownStart := time.Now()
-	d.Stop()
+	cancel()
 
 	// Hang guard only; deliberately far above shutdownTimeout.
 	waitExit(t, errCh, "shutdown hung - timeout did not work")
@@ -752,7 +636,7 @@ func TestShutdownTimeout(t *testing.T) {
 		t.Error("session_end request completed before shutdown returned; shutdown did not go through the timeout")
 	default:
 	}
-	// A lower bound can't flake under load: the timer starts after Stop.
+	// A lower bound can't flake under load: the timer starts after cancel.
 	if elapsed < shutdownTimeout {
 		t.Errorf("shutdown took %v, expected at least the %v timeout", elapsed, shutdownTimeout)
 	}
@@ -870,7 +754,6 @@ func TestMonitorParentSignalsOnDeath(t *testing.T) {
 
 	d := &Daemon{
 		parentPID:     999999, // very unlikely to be a live process
-		stopCh:        make(chan struct{}),
 		parentDeathCh: make(chan struct{}),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -886,47 +769,11 @@ func TestMonitorParentSignalsOnDeath(t *testing.T) {
 	}
 }
 
-// TestMonitorParentExitsOnStop asserts the monitor returns when stopCh
-// closes and does NOT close parentDeathCh (the daemon is shutting down
-// for a different reason; closing parentDeathCh would race-rebrand the
-// shutdown reason).
-func TestMonitorParentExitsOnStop(t *testing.T) {
-	d := &Daemon{
-		parentPID:     os.Getpid(), // alive
-		stopCh:        make(chan struct{}),
-		parentDeathCh: make(chan struct{}),
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	done := make(chan struct{})
-	go func() {
-		d.monitorParent(ctx)
-		close(done)
-	}()
-
-	close(d.stopCh)
-
-	select {
-	case <-done:
-	case <-time.After(daemonWaitTimeout):
-		t.Fatal("monitorParent did not exit after stopCh close")
-	}
-
-	select {
-	case <-d.parentDeathCh:
-		t.Fatal("parentDeathCh closed despite stop-driven exit; would mislabel shutdown reason")
-	default:
-		// success
-	}
-}
-
 // TestMonitorParentExitsOnContext asserts the monitor returns when its
 // context is cancelled, again without closing parentDeathCh.
 func TestMonitorParentExitsOnContext(t *testing.T) {
 	d := &Daemon{
 		parentPID:     os.Getpid(),
-		stopCh:        make(chan struct{}),
 		parentDeathCh: make(chan struct{}),
 	}
 	ctx, cancel := context.WithCancel(context.Background())

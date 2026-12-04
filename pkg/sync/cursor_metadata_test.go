@@ -112,11 +112,12 @@ func TestEngine_SetsModelFromConfigOnTranscriptChunks(t *testing.T) {
 		t.Fatalf("SyncAll: %v", err)
 	}
 
-	if len(mock.chunkRequests) == 0 {
+	chunkReqs := mock.chunkRequests()
+	if len(chunkReqs) == 0 {
 		t.Fatal("expected a chunk request")
 	}
 	var sawTranscript bool
-	for _, c := range mock.chunkRequests {
+	for _, c := range chunkReqs {
 		if c.FileType == "transcript" {
 			sawTranscript = true
 			if c.Metadata == nil || c.Metadata.Model != "composer-2.5-fast" {
@@ -156,7 +157,7 @@ func TestEngine_OmitsModelWhenConfigModelEmpty(t *testing.T) {
 		t.Fatalf("SyncAll: %v", err)
 	}
 
-	for _, c := range mock.chunkRequests {
+	for _, c := range mock.chunkRequests() {
 		if c.Metadata != nil && c.Metadata.Model != "" {
 			t.Errorf("chunk metadata.model = %q, want empty when config model unset", c.Metadata.Model)
 		}
