@@ -66,10 +66,10 @@ var shutdownTimeout = 30 * time.Second
 // gracefully when it exits. This handles cases where Claude Code crashes or
 // is killed without firing the SessionEnd hook.
 //
-// For OpenCode, transcriptPath starts empty and is set lazily to the
-// materialized file path once the SQLite-backed collector goroutine starts.
-// The collector reads from OpenCode's local SQLite DB; the daemon does not
-// hold a per-session server URL.
+// For OpenCode, transcriptPath starts empty; Run sets it, before the first
+// state save, to the local file the SQLite-backed collector goroutine
+// materializes. The collector reads from OpenCode's local SQLite DB; the
+// daemon does not hold a per-session server URL.
 type Daemon struct {
 	providerName   string
 	externalID     string
@@ -117,10 +117,19 @@ type Daemon struct {
 	childCollectorBase   context.Context
 	childCollectorCancel context.CancelFunc
 
-	// childCollectors maps childSessionID → goroutine handle. Guarded by
-	// childCollectorsMu. Nil until startChildCollector first runs.
-	childCollectors   map[string]*opencodeChildCollector
-	childCollectorsMu sync.Mutex
+	// childCollectors maps childSessionID → the done channel of its collector
+	// goroutine (closed when it exits). Nil until ensureChildMaterialized
+	// first starts one.
+	//
+	// childCollectorsStopped is set by stopChildCollectors at shutdown; from
+	// then on a newly discovered child gets no goroutine but is materialized
+	// once, synchronously, bounded by the shared lateChildDeadline (kata tfq0).
+	//
+	// All three are guarded by childCollectorsMu.
+	childCollectors        map[string]chan struct{}
+	childCollectorsStopped bool
+	lateChildDeadline      time.Time
+	childCollectorsMu      sync.Mutex
 }
 
 // Config holds daemon configuration
@@ -211,6 +220,25 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 
+	// OpenCode has no upstream file to tail: derive the local materialized
+	// path the collector (started below) writes, and the SQLite reader it
+	// polls (~/.local/share/opencode/opencode.db or CONFAB_OPENCODE_DB).
+	// Derived after waitForTranscript, which treats the empty path as "OpenCode:
+	// skip the wait" (the file only appears once the collector runs), and
+	// before the state save, so `confab sync status` shows the path (kata tfq0).
+	if d.providerName == provider.NameOpencode {
+		path, err := openCodeMaterializedPath(d.externalID)
+		if err != nil {
+			return fmt.Errorf("failed to derive OpenCode materialized path: %w", err)
+		}
+		d.transcriptPath = path
+		dbPath, err := provider.OpenCodeDBPath()
+		if err != nil {
+			return fmt.Errorf("failed to resolve OpenCode db path: %w", err)
+		}
+		d.dbReader = provider.NewOpenCodeDBReader(dbPath)
+	}
+
 	// Save state for duplicate detection. Done after transcript exists so we
 	// don't leave stale state files for sessions that never produced transcripts.
 	d.state = NewStateForProvider(d.providerName, d.externalID, d.transcriptPath, d.cwd, d.parentPID)
@@ -225,29 +253,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return d.shutdownSyncDisabled()
 	}
 
-	// OpenCode has no upstream file to tail: derive a local materialized
-	// path and start a goroutine that polls OpenCode's SQLite DB
-	// (~/.local/share/opencode/opencode.db or CONFAB_OPENCODE_DB) and
-	// appends each complete message to the path. The path is set here —
-	// after the no-op waitForTranscript above — so the collector creates
-	// the file asynchronously and backendSyncEnabled() gates the backend
-	// session on its existence (no empty sessions). The collector runs
-	// until the daemon shuts down (parent-PID driven); shutdown() cancels
-	// it before the final sync.
+	// Start the OpenCode root collector: it appends each complete message to
+	// the materialized path asynchronously, and backendSyncEnabled() gates the
+	// backend session on the file's existence (no empty sessions). It runs
+	// until the daemon shuts down (parent-PID driven); shutdown() cancels it
+	// before the final sync.
 	if d.providerName == provider.NameOpencode {
-		path, err := openCodeMaterializedPath(d.externalID)
-		if err != nil {
-			return fmt.Errorf("failed to derive OpenCode materialized path: %w", err)
-		}
-		d.transcriptPath = path
-		dbPath, err := provider.OpenCodeDBPath()
-		if err != nil {
-			return fmt.Errorf("failed to resolve OpenCode db path: %w", err)
-		}
-		d.dbReader = provider.NewOpenCodeDBReader(dbPath)
-
-		// Parent context for child collectors. Cancelled via
-		// d.childCollectorCancel in shutdown(); also tears down on Run's ctx
+		// Parent context for child collectors. Cancelled by
+		// stopChildCollectors in shutdown(); also tears down on Run's ctx
 		// cancellation through the derived chain.
 		d.childCollectorBase, d.childCollectorCancel = context.WithCancel(ctx)
 
@@ -255,7 +268,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.collectorCancel = cancel
 		d.collectorDone = make(chan struct{})
 		collector := provider.NewOpenCodeCollector(
-			d.dbReader, d.externalID, path, d.syncInterval)
+			d.dbReader, d.externalID, d.transcriptPath, d.syncInterval)
 		go func() {
 			defer close(d.collectorDone)
 			if err := collector.Run(collectorCtx); err != nil && !errors.Is(err, context.Canceled) {
@@ -381,7 +394,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 // waitForTranscript waits for the transcript file to exist before proceeding.
 // For fresh sessions, Claude Code may not have written the transcript yet.
-// For OpenCode (empty transcriptPath), there is no file to watch — returns
+// For OpenCode, Run calls this before deriving the materialized path, so the
+// empty transcriptPath means there is no file to watch yet — returns
 // immediately; the SQLite-backed collector will materialize the file on its
 // own poll cycle.
 func (d *Daemon) waitForTranscript(ctx context.Context, sigCh chan os.Signal) error {
@@ -548,16 +562,17 @@ func (d *Daemon) shutdown(reason string) error {
 	// does a final SQLite reconcile on cancel, so this returns promptly; the
 	// single 2s ceiling covers them all.
 	//
-	// Children inherit their context from childCollectorBase, so a single
-	// cancel of the base propagates to every child. The root collector is
+	// Children run under childCollectorBase, which stopChildCollectors
+	// cancels; it also marks collectors stopped, so a child first discovered
+	// by the final sync below is materialized once, synchronously, instead of
+	// getting a goroutine nobody waits for (kata tfq0). The root collector is
 	// cancelled separately because it was spawned before the children pool.
 	if d.collectorCancel != nil {
 		d.collectorCancel()
 	}
 	var childDones []chan struct{}
 	if d.childCollectorCancel != nil {
-		childDones = d.childCollectorDones()
-		d.childCollectorCancel()
+		childDones = d.stopChildCollectors()
 	}
 	if d.collectorCancel != nil || len(childDones) > 0 {
 		waitForCollectors(d.collectorDone, childDones, collectorShutdownTimeout)
