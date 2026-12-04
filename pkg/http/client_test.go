@@ -463,6 +463,43 @@ func TestClient_SetUserAgent(t *testing.T) {
 	}
 }
 
+// TestClient_EveryPathSendsAuthAndUserAgent: the JSON path (Get, Post) and
+// the raw streaming path (GetRawToWriter) build requests the same way, so all
+// three carry the bearer token and the User-Agent.
+func TestClient_EveryPathSendsAuthAndUserAgent(t *testing.T) {
+	type seen struct{ auth, ua string }
+	var got seen
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = seen{r.Header.Get("Authorization"), r.Header.Get("User-Agent")}
+		w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+
+	prevUA := userAgent
+	SetUserAgent("test-agent/1.0")
+	t.Cleanup(func() { SetUserAgent(prevUA) })
+
+	client, err := NewClient(&config.UploadConfig{BackendURL: server.URL, APIKey: "cfb_key"}, 0)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	want := seen{"Bearer cfb_key", "test-agent/1.0"}
+	calls := map[string]func() error{
+		"Get":            func() error { return client.Get("/x", nil) },
+		"Post":           func() error { return client.Post("/x", map[string]string{}, nil) },
+		"GetRawToWriter": func() error { return client.GetRawToWriter("/x", io.Discard) },
+	}
+	for name, call := range calls {
+		got = seen{}
+		if err := call(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got != want {
+			t.Errorf("%s sent (Authorization, User-Agent) = %+v, want %+v", name, got, want)
+		}
+	}
+}
+
 // TestClient_NetworkError covers the connection-refused path (port 1
 // is reserved and unbound, producing a deterministic refusal on any
 // platform). Prior tests only exercised HTTP-status errors.
@@ -483,13 +520,14 @@ func TestClient_NetworkError(t *testing.T) {
 	}
 }
 
-// TestClient_MaxResponseSize covers the maxResponseSize cap. Uses
-// SetMaxResponseSizeForTest to keep memory usage trivial; without
-// the var seam we'd have to allocate 32MB.
+// TestClient_MaxResponseSize covers the maxResponseSize cap. It lowers the
+// var directly to keep memory usage trivial; without the var seam we'd have
+// to allocate 32MB.
 func TestClient_MaxResponseSize(t *testing.T) {
 	// Cap at 100 bytes for this test.
-	restore := SetMaxResponseSizeForTest(100)
-	defer restore()
+	prev := maxResponseSize
+	maxResponseSize = 100
+	t.Cleanup(func() { maxResponseSize = prev })
 
 	// Server sends a 500-byte JSON-shaped response. With a 100-byte cap
 	// the client will read at most 100 bytes — that truncates inside
@@ -519,8 +557,9 @@ func TestClient_MaxResponseSize(t *testing.T) {
 // TestClient_GetRawToWriter_ErrorsOverStreamCap: a streamed body larger than
 // the stream cap must fail, never be silently truncated with a nil error.
 func TestClient_GetRawToWriter_ErrorsOverStreamCap(t *testing.T) {
-	restore := SetMaxStreamSizeForTest(10)
-	defer restore()
+	prev := maxStreamSize
+	maxStreamSize = 10
+	t.Cleanup(func() { maxStreamSize = prev })
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(r.URL.Query().Get("body")))
