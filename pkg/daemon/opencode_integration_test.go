@@ -20,20 +20,45 @@ import (
 // daemon did (waitFor) before stopping it, never a fixed sleep.
 func startOpenCodeDaemon(t *testing.T, externalID string) (stop func()) {
 	t.Helper()
+	_, stop = startOpenCodeDaemonWith(t, externalID, 50*time.Millisecond)
+	return stop
+}
+
+// startOpenCodeDaemonWith is startOpenCodeDaemon with an explicit sync
+// interval, returning the *Daemon too. With an interval of an hour (jitter is
+// then 0), only the first cycle (delay 0) and the final sync run during a
+// test, which makes "which pass uploaded what" deterministic.
+func startOpenCodeDaemonWith(t *testing.T, externalID string, interval time.Duration) (*Daemon, func()) {
+	t.Helper()
 	dm := New(Config{
 		Provider:     provider.NameOpencode,
 		ExternalID:   externalID,
 		CWD:          t.TempDir(),
-		SyncInterval: 50 * time.Millisecond,
+		SyncInterval: interval,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel) // also stops the daemon when a waitFor fails first
 	errCh := make(chan error, 1)
 	go func() { errCh <- dm.Run(ctx) }()
-	return func() {
+	return dm, func() {
 		t.Helper()
 		cancel()
 		waitExit(t, errCh, "daemon did not exit")
+	}
+}
+
+// preseedRootFile writes the root's materialized file with its one user
+// message (msg_001_root_u), so the first sync cycle can init without
+// waiting on the root collector's asynchronous first reconcile.
+func preseedRootFile(t *testing.T, tmpDir, rootID string) {
+	t.Helper()
+	rootPath := filepath.Join(tmpDir, ".confab", "opencode", rootID, "messages.jsonl")
+	if err := os.MkdirAll(filepath.Dir(rootPath), 0700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	line := `{"info":{"id":"msg_001_root_u","sessionID":"` + rootID + `","role":"user"},"parts":[]}` + "\n"
+	if err := os.WriteFile(rootPath, []byte(line), 0600); err != nil {
+		t.Fatalf("pre-seed root write: %v", err)
 	}
 }
 
@@ -517,5 +542,133 @@ func TestDaemonOpenCodeFinalReconcileCatchesLateMessages(t *testing.T) {
 	}
 	if total != 2 {
 		t.Errorf("uploaded %d lines total, want 2", total)
+	}
+}
+
+// ============================================================================
+// kata tfq0: late-subagent shutdown race, same-pass child upload, state path
+// ============================================================================
+
+// TestDaemonOpenCodeLateChildUploadedInFinalSync asserts that a subagent first
+// seen during the final sync (created after the last regular cycle) is
+// materialized once, synchronously, and uploaded by that final sync, with no
+// collector goroutine started after the collectors were cancelled.
+func TestDaemonOpenCodeLateChildUploadedInFinalSync(t *testing.T) {
+	const rootID = "ses_root_late"
+	const childID = "ses_child_late"
+	mock := newMockBackend(t)
+	mock.Caps = &sync.Capabilities{OpencodeSubagents: true}
+	backend := httptest.NewServer(mock)
+	defer backend.Close()
+
+	db := opencodetest.NewDB(t)
+	db.AddSession(rootID, "")
+	db.AddMessage(rootID, "msg_001_root_u", opencodetest.UserTextMessage("hi"))
+	db.AddPart("msg_001_root_u", "prt_root_u", opencodetest.TextPart("hi"))
+	t.Setenv(provider.OpenCodeDBEnv, db.Path())
+
+	tmpDir, _ := setupTestEnv(t, backend.URL)
+	preseedRootFile(t, tmpDir, rootID)
+	childPath := filepath.Join(tmpDir, ".confab", "opencode", rootID, "children", childID, "messages.jsonl")
+	childName := "opencode/" + childID + "/messages.jsonl"
+
+	dm, stop := startOpenCodeDaemonWith(t, rootID, time.Hour)
+	// Cycle 1 (the only regular cycle in an hour) uploads the root and finds
+	// no child.
+	waitFor(t, func() bool { return uploadedLines(mock, "messages.jsonl") >= 1 }, "expected the root upload")
+
+	// The subagent appears after the last regular cycle: only the final
+	// sync can discover it.
+	db.AddSession(childID, rootID)
+	db.AddMessage(childID, "msg_001_child_u", opencodetest.UserTextMessage("explore X"))
+	db.AddPart("msg_001_child_u", "prt_child_u", opencodetest.TextPart("explore X"))
+	stop()
+
+	if got := uploadedLines(mock, childName); got != 1 {
+		t.Errorf("late child must be uploaded by the final sync: uploaded %d lines, want 1", got)
+	}
+	for _, c := range mock.getChunkRequests() {
+		if c.FileName == childName && c.FileType != "agent" {
+			t.Errorf("late child chunk file_type = %q, want \"agent\"", c.FileType)
+		}
+	}
+	if got := materializedLines(childPath); got != 1 {
+		t.Errorf("late child materialized %d lines, want 1", got)
+	}
+	if _, ok := childEntry(dm, childID); ok {
+		t.Error("late child must not get a collector goroutine after collectors were cancelled")
+	}
+}
+
+// TestDaemonOpenCodeNewChildUploadedInSamePass asserts that a child
+// discovered during a regular cycle is materialized synchronously, so the
+// same cycle registers and uploads it (instead of one sync interval later),
+// and that its background collector does not re-emit the primed lines.
+func TestDaemonOpenCodeNewChildUploadedInSamePass(t *testing.T) {
+	const rootID = "ses_root_samepass"
+	const childID = "ses_child_samepass"
+	mock := newMockBackend(t)
+	mock.Caps = &sync.Capabilities{OpencodeSubagents: true}
+	backend := httptest.NewServer(mock)
+	defer backend.Close()
+
+	t.Setenv(provider.OpenCodeDBEnv, buildRootAndChildFixture(t, rootID, childID))
+	tmpDir, _ := setupTestEnv(t, backend.URL)
+	preseedRootFile(t, tmpDir, rootID)
+	childPath := filepath.Join(tmpDir, ".confab", "opencode", rootID, "children", childID, "messages.jsonl")
+	childName := "opencode/" + childID + "/messages.jsonl"
+
+	dm, stop := startOpenCodeDaemonWith(t, rootID, time.Hour)
+	// With an hour interval only cycle 1 can upload before stop().
+	waitFor(t, func() bool { return uploadedLines(mock, childName) >= 2 },
+		"new child must be uploaded in the same sync pass that discovered it")
+	if _, ok := childEntry(dm, childID); !ok {
+		t.Error("a child discovered while running must get a collector goroutine")
+	}
+	stop()
+
+	if got := uploadedLines(mock, childName); got != 2 {
+		t.Errorf("uploaded %d child lines, want exactly 2 (no duplicate from the collector)", got)
+	}
+	if got := materializedLines(childPath); got != 2 {
+		t.Errorf("child materialized %d lines, want exactly 2 (no duplicate from the collector)", got)
+	}
+}
+
+// TestDaemonOpenCodeStateRecordsMaterializedPath asserts the daemon's state
+// file (shown by `confab sync status`) records the materialized path, even
+// before any complete message or backend init.
+func TestDaemonOpenCodeStateRecordsMaterializedPath(t *testing.T) {
+	const externalID = "ses_state_path"
+	mock := newMockBackend(t)
+	backend := httptest.NewServer(mock)
+	defer backend.Close()
+
+	db := opencodetest.NewDB(t)
+	db.AddSession(externalID, "")
+	db.AddMessage(externalID, "msg_1", opencodetest.AssistantMessageStreaming())
+	db.AddPart("msg_1", "prt_1", opencodetest.TextPart("..."))
+	t.Setenv(provider.OpenCodeDBEnv, db.Path())
+
+	tmpDir, _ := setupTestEnv(t, backend.URL)
+	_, stop := startOpenCodeDaemonWith(t, externalID, time.Hour)
+	defer stop()
+
+	var state *State
+	waitFor(t, func() bool {
+		s, err := LoadStateForProvider(provider.NameOpencode, externalID)
+		if err != nil || s == nil {
+			return false
+		}
+		state = s
+		return true
+	}, "expected the daemon to save its state file")
+
+	want := filepath.Join(tmpDir, ".confab", "opencode", externalID, "messages.jsonl")
+	if state.TranscriptPath != want {
+		t.Errorf("state transcript_path = %q, want the materialized path %q", state.TranscriptPath, want)
+	}
+	if inits := mock.getInitRequests(); len(inits) != 0 {
+		t.Errorf("expected no init (no complete message), got %d", len(inits))
 	}
 }
