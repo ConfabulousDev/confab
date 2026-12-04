@@ -11,7 +11,6 @@ import (
 
 	"github.com/ConfabulousDev/confab/pkg/config"
 	confabhttp "github.com/ConfabulousDev/confab/pkg/http"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 )
 
 func TestRunSessionListFiles_Success(t *testing.T) {
@@ -37,7 +36,7 @@ func TestRunSessionListFiles_Success(t *testing.T) {
 	defer server.Close()
 
 	cfg := &config.UploadConfig{BackendURL: server.URL, APIKey: "test-key"}
-	client, err := confabhttp.NewClient(cfg, utils.DefaultHTTPTimeout)
+	client, err := confabhttp.NewClient(cfg, confabhttp.DefaultTimeout)
 	if err != nil {
 		t.Fatalf("Failed to create client: %v", err)
 	}
@@ -73,7 +72,7 @@ func TestRunSessionListFiles_NotFound(t *testing.T) {
 	defer server.Close()
 
 	cfg := &config.UploadConfig{BackendURL: server.URL, APIKey: "test-key"}
-	client, err := confabhttp.NewClient(cfg, utils.DefaultHTTPTimeout)
+	client, err := confabhttp.NewClient(cfg, confabhttp.DefaultTimeout)
 	if err != nil {
 		t.Fatalf("Failed to create client: %v", err)
 	}
@@ -93,7 +92,7 @@ func TestRunSessionListFiles_EmptyFiles(t *testing.T) {
 	defer server.Close()
 
 	cfg := &config.UploadConfig{BackendURL: server.URL, APIKey: "test-key"}
-	client, err := confabhttp.NewClient(cfg, utils.DefaultHTTPTimeout)
+	client, err := confabhttp.NewClient(cfg, confabhttp.DefaultTimeout)
 	if err != nil {
 		t.Fatalf("Failed to create client: %v", err)
 	}

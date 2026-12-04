@@ -9,7 +9,6 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/git"
 	"github.com/ConfabulousDev/confab/pkg/http"
 	"github.com/ConfabulousDev/confab/pkg/provider"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 )
 
 // Client handles communication with the sync API endpoints
@@ -19,7 +18,7 @@ type Client struct {
 
 // NewClient creates a new sync API client
 func NewClient(cfg *config.UploadConfig) (*Client, error) {
-	httpClient, err := http.NewClient(cfg, utils.DefaultHTTPTimeout)
+	httpClient, err := http.NewClient(cfg, http.DefaultTimeout)
 	if err != nil {
 		return nil, err
 	}

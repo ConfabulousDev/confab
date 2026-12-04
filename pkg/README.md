@@ -21,7 +21,6 @@ Internal packages for the Confabulous Code CLI. Each package has its own README 
 | [redactor](redactor/) | JSON-aware sensitive data redaction | Adding pattern types (patterns themselves live in config) |
 | [sync](sync/) | Sync engine, API client, file tracking | Adding API endpoints, changing chunking |
 | [types](types/) | Shared type definitions | Adding cross-package types |
-| [utils](utils/) | Small shared utilities and constants | Rarely — prefer package-local helpers |
 
 ## Dependency Map
 
@@ -33,7 +32,7 @@ cmd/  (uses all packages)
  │                      ├── provider ──┬── hookconfig ── config, logger
  │                      │              └── config, pathcanon, types, logger
  │                      ├── git ── types
- │                      └── config ── pathcanon, utils, logger
+ │                      └── config ── pathcanon, logger
  │
  ├── config
  ├── provider
@@ -50,7 +49,7 @@ Test-only:
   opencodetest (used by provider, sync, daemon, cmd test files)
 
 Leaf packages (no confab dependencies):
-  types, utils, confabpath, pathcanon
+  types, confabpath, pathcanon
   git (uses types only)
   logger (uses confabpath only)
 ```
@@ -89,7 +88,7 @@ Claude Code / Codex / Cursor writes transcript; OpenCode writes to its SQLite DB
 
 ## Layering Rules
 
-- **`types`, `utils`, `confabpath`, `pathcanon`** are leaf packages — no confab imports; `git` imports only `types`. Any package can depend on them.
+- **`types`, `confabpath`, `pathcanon`** are leaf packages — no confab imports; `git` imports only `types`. Any package can depend on them.
 - **`logger`** depends only on `confabpath` (for the default log dir) and is otherwise leaf-like. `pkg/config` already depends on `pkg/logger`, so `pkg/logger` must NOT import `pkg/config` — startup wiring that needs both (applying `log_level`) lives in `cmd/root.go`.
 - **`logger`** is accessed as a singleton — no need to pass it around.
 - **Mid-level packages** (`config`, `http`, `redactor`, `provider`) depend on leaves and each other but not on `daemon` or `sync`.

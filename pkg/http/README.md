@@ -15,7 +15,7 @@ client := http.NewClient(cfg, timeout)
 err := client.Post("/api/v1/sync/chunk", reqBody, &respBody)
 ```
 
-- **`NewClient(cfg, timeout)`** — Creates client with zstd encoder and timeout, on `net/http`'s shared `DefaultTransport`.
+- **`NewClient(cfg, timeout)`** — Creates client with zstd encoder and timeout, on `net/http`'s shared `DefaultTransport`. Callers pass `DefaultTimeout` (30s) for API calls.
 - **`DoJSON(method, path, reqBody, respBody)`** — Core method: marshals JSON, optionally compresses, sends request, handles retries/errors, unmarshals response.
 - **`Get` / `Post` / `Patch`** — Convenience wrappers around `DoJSON`.
 - **`GetRawToWriter(path, w)`** — Streaming GET that writes the raw response body to `w`. Used by `confab session download` for large transcript files. Body is streamed (never buffered) and capped at `maxStreamSize` (1GiB): a body over the cap is an error, never a silent truncation (kata wvn0). On any error the destination may be left partially populated, so callers should treat the output as incomplete on error.

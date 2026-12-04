@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/ConfabulousDev/confab/pkg/daemon"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -85,7 +84,7 @@ func showSyncStatus() error {
 			status = "not running (stale)"
 		}
 
-		fmt.Printf("Session: %s\n", utils.TruncateSecret(state.ExternalID, 8, 0))
+		fmt.Printf("Session: %s\n", displayID(state.ExternalID))
 		if state.Provider != "" {
 			fmt.Printf("  Provider: %s\n", state.Provider)
 		}

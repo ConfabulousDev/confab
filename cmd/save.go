@@ -8,7 +8,6 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/config"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/ConfabulousDev/confab/pkg/sync"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -80,7 +79,7 @@ func saveSessionsForProvider(cfg *config.UploadConfig, p provider.Provider, sess
 		}
 
 		cwd := p.DefaultCWD(transcriptPath)
-		fmt.Printf("Uploading session %s\n", utils.TruncateSecret(fullID, 8, 0))
+		fmt.Printf("Uploading session %s\n", displayID(fullID))
 
 		chunks, unmatched, err := uploadSingleSession(cfg, p.Name(), fullID, transcriptPath, cwd)
 		if err != nil {

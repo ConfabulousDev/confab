@@ -17,9 +17,9 @@ import (
 	"time"
 
 	"github.com/ConfabulousDev/confab/pkg/backendtest"
+	confabhttp "github.com/ConfabulousDev/confab/pkg/http"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/ConfabulousDev/confab/pkg/sync"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 )
 
 // mockBackend is the shared backendtest.SyncBackend with pkg/sync's request
@@ -1066,7 +1066,7 @@ func TestDaemonHTTPErrors(t *testing.T) {
 	// CPU + fsync load the client's retry after the 429 was once seen to
 	// stall for over 9s; the client timeout bounds such a request and the
 	// daemon retries on its next cycle, so the wait covers that too.
-	waitForWithin(t, utils.DefaultHTTPTimeout+daemonWaitTimeout,
+	waitForWithin(t, confabhttp.DefaultTimeout+daemonWaitTimeout,
 		func() bool { return atomic.LoadInt32(&requestCount) >= 4 },
 		"Expected at least 4 requests (3 errors + recovery)")
 

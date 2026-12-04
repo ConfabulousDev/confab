@@ -9,7 +9,6 @@ import (
 	"text/template"
 
 	"github.com/ConfabulousDev/confab/pkg/pathcanon"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 )
 
 const (
@@ -50,9 +49,16 @@ type skillTarget struct {
 func (t skillTarget) Flags() string {
 	flags := "--provider " + t.Provider
 	if t.ConfigDir != "" {
-		flags += " --config-dir " + utils.ShellSingleQuote(t.ConfigDir)
+		flags += " --config-dir " + ShellSingleQuote(t.ConfigDir)
 	}
 	return flags
+}
+
+// ShellSingleQuote wraps s in POSIX single quotes so a shell passes it through
+// verbatim as one word. Each embedded single quote closes the quoted run,
+// adds a backslash-escaped quote, and reopens it.
+func ShellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // IsCodex reports whether the target is Codex, whose local transcripts are

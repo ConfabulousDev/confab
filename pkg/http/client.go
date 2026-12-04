@@ -16,6 +16,10 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+// DefaultTimeout is the request timeout for API calls (validation, sync
+// uploads, retrieval, and so on).
+const DefaultTimeout = 30 * time.Second
+
 const (
 	// compressionThreshold is the minimum payload size to compress.
 	// Below this, compression overhead isn't worth it.

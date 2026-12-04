@@ -544,3 +544,22 @@ func TestInstallBundledSkill_RewritesStubWithoutConfigDir(t *testing.T) {
 		t.Errorf("old stub must be rewritten with --config-dir; got:\n%s", got)
 	}
 }
+
+// TestShellSingleQuote: the result is one POSIX shell word that expands to
+// exactly the input, including spaces, $, double quotes and single quotes.
+func TestShellSingleQuote(t *testing.T) {
+	tests := []struct {
+		in, want string
+	}{
+		{"/Users/me/.claude", `'/Users/me/.claude'`},
+		{"/tmp/my dir", `'/tmp/my dir'`},
+		{"/tmp/it's", `'/tmp/it'\''s'`},
+		{`/tmp/$HOME "x"`, `'/tmp/$HOME "x"'`},
+		{"", `''`},
+	}
+	for _, tc := range tests {
+		if got := ShellSingleQuote(tc.in); got != tc.want {
+			t.Errorf("ShellSingleQuote(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

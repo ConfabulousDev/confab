@@ -168,6 +168,6 @@ go test ./pkg/sync/...
 
 ## Dependencies
 
-**Uses:** `pkg/config`, `pkg/git`, `pkg/http`, `pkg/logger`, `pkg/provider`, `pkg/redactor`, `pkg/types`, `pkg/utils`
+**Uses:** `pkg/config`, `pkg/git`, `pkg/http`, `pkg/logger`, `pkg/provider`, `pkg/redactor`, `pkg/types`
 
 **Used by:** `pkg/daemon/` (sync loop), `cmd/` (save command, post-tool-use linking)

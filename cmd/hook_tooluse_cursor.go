@@ -10,7 +10,6 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/logger"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/ConfabulousDev/confab/pkg/types"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 )
 
 // handlePreToolUseCursor handles Cursor preToolUse events. Unlike Claude/Codex
@@ -89,7 +88,7 @@ func handlePreToolUseCursor(p provider.Provider, r io.Reader, w io.Writer) error
 // injection risk, but quote correctly).
 func rewriteCursorCommitCommand(command, sessionURL string) string {
 	trailer := formatTrailerLine(sessionURL) // "Confab-Link: <url>"
-	return command + " --trailer " + utils.ShellSingleQuote(trailer)
+	return command + " --trailer " + config.ShellSingleQuote(trailer)
 }
 
 // cursorPRBodyFlagRe matches a `--body <value>` or `-b <value>` flag with a
@@ -136,7 +135,7 @@ func rewriteCursorPRCommand(command, sessionURL string) string {
 	}
 
 	// No body flag at all: append one with just the link.
-	return command + " --body " + utils.ShellSingleQuote(link)
+	return command + " --body " + config.ShellSingleQuote(link)
 }
 
 // writeCursorToolUseResponse writes Cursor's preToolUse response shape:

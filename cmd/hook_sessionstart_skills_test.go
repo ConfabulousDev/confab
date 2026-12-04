@@ -14,7 +14,6 @@ import (
 	"github.com/ConfabulousDev/confab/pkg/pathcanon"
 	"github.com/ConfabulousDev/confab/pkg/provider"
 	"github.com/ConfabulousDev/confab/pkg/types"
-	"github.com/ConfabulousDev/confab/pkg/utils"
 )
 
 const skillHookSessionID = "11111111-2222-3333-4444-555555555555"
@@ -100,7 +99,7 @@ func assertSkillIsStub(t *testing.T, stateDir, providerName string) {
 		t.Errorf("SessionStart must write the current %s stub; got:\n%s\nwant:\n%s", providerName, got, again)
 	}
 	if providerName == provider.NameClaudeCode {
-		want := "--config-dir " + utils.ShellSingleQuote(pathcanon.CanonicalDir(stateDir))
+		want := "--config-dir " + config.ShellSingleQuote(pathcanon.CanonicalDir(stateDir))
 		if !strings.Contains(string(got), want) {
 			t.Errorf("claude stub in %s must carry %q; got:\n%s", stateDir, want, got)
 		}
