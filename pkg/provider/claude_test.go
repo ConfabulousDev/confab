@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -300,25 +301,86 @@ func TestClaudeCodeUninstallHooksClearsSettings(t *testing.T) {
 	}
 }
 
-// TestClaudeCodeIsHooksInstalled exercises the AND-aggregation across
-// all four hook bundles. We hand-roll settings.json with confab-named
-// commands so the underlying isConfabCommand check (which is binary-
-// path-sensitive) returns true under test.
+// InstallHooks, IsHooksInstalled and UninstallHooks work on the same
+// settings.json: install reads as installed, uninstall leaves the user's own
+// content exactly as it was.
+func TestClaudeCodeHooksRoundTrip(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv(ClaudeStateDirEnv, tmpDir)
+	origBin := hookconfig.BinaryPath
+	hookconfig.BinaryPath = func() (string, error) { return "/usr/local/bin/confab", nil }
+	t.Cleanup(func() { hookconfig.BinaryPath = origBin })
+	settingsPath := filepath.Join(tmpDir, "settings.json")
+	const user = `{"hooks":{"PreToolUse":[{"hooks":[{"command":"my-linter","type":"command"}],"matcher":"Bash"}]},"theme":"dark"}`
+	if err := os.WriteFile(settingsPath, []byte(user), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	p := ClaudeCode{}
+	path, err := p.InstallHooks()
+	if err != nil {
+		t.Fatalf("InstallHooks() error = %v", err)
+	}
+	if path != settingsPath {
+		t.Errorf("InstallHooks() path = %q, want %q", path, settingsPath)
+	}
+	if ok, err := p.IsHooksInstalled(); err != nil || !ok {
+		t.Fatalf("IsHooksInstalled() after install = %v, %v; want true", ok, err)
+	}
+	if path, err = p.UninstallHooks(); err != nil {
+		t.Fatalf("UninstallHooks() error = %v", err)
+	}
+	if path != settingsPath {
+		t.Errorf("UninstallHooks() path = %q, want %q", path, settingsPath)
+	}
+	if ok, err := p.IsHooksInstalled(); err != nil || ok {
+		t.Fatalf("IsHooksInstalled() after uninstall = %v, %v; want false", ok, err)
+	}
+	var got, want any
+	data, _ := os.ReadFile(settingsPath)
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal([]byte(user), &want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("settings.json after install+uninstall = %s, want the user's %s", data, user)
+	}
+}
+
+// TestClaudeCodeIsHooksInstalled checks the provider reads its own
+// settings.json: true only with every hook in every matcher entry. We
+// hand-roll settings.json with confab-named commands so the underlying
+// isConfabCommand check (which is binary-path-sensitive) returns true under
+// test.
 func TestClaudeCodeIsHooksInstalled(t *testing.T) {
-	const allFour = `{
+	const full = `{
+  "hooks": {
+    "SessionStart": [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-start --provider claude-code"}]}],
+    "SessionEnd":   [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-end --provider claude-code"}]}],
+    "PreToolUse":   [{"matcher": "Bash", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook pre-tool-use"}]},
+                     {"matcher": "mcp__github__create_pull_request", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook pre-tool-use"}]}],
+    "PostToolUse":  [{"matcher": "Bash", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook post-tool-use"}]},
+                     {"matcher": "mcp__github__create_pull_request", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook post-tool-use"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type":"command","command":"/usr/local/bin/confab hook user-prompt-submit"}]}]
+  }
+}`
+	const missingUserPromptSubmit = `{
+  "hooks": {
+    "SessionStart": [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-start --provider claude-code"}]}],
+    "SessionEnd":   [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-end --provider claude-code"}]}],
+    "PreToolUse":   [{"matcher": "Bash", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook pre-tool-use"}]},
+                     {"matcher": "mcp__github__create_pull_request", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook pre-tool-use"}]}],
+    "PostToolUse":  [{"matcher": "Bash", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook post-tool-use"}]},
+                     {"matcher": "mcp__github__create_pull_request", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook post-tool-use"}]}]
+  }
+}`
+	const bashOnlyToolUse = `{
   "hooks": {
     "SessionStart": [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-start"}]}],
     "SessionEnd":   [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-end"}]}],
     "PreToolUse":   [{"matcher": "Bash", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook pre-tool-use"}]}],
     "PostToolUse":  [{"matcher": "Bash", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook post-tool-use"}]}],
     "UserPromptSubmit": [{"hooks": [{"type":"command","command":"/usr/local/bin/confab hook user-prompt-submit"}]}]
-  }
-}`
-	const onlyThree = `{
-  "hooks": {
-    "SessionStart": [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-start"}]}],
-    "SessionEnd":   [{"matcher": "*", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook session-end"}]}],
-    "PreToolUse":   [{"matcher": "Bash", "hooks": [{"type":"command","command":"/usr/local/bin/confab hook pre-tool-use"}]}]
   }
 }`
 
@@ -328,8 +390,9 @@ func TestClaudeCodeIsHooksInstalled(t *testing.T) {
 		want     bool
 	}{
 		{"no settings file", "", false},
-		{"all four bundles", allFour, true},
-		{"missing one bundle", onlyThree, false},
+		{"full install", full, true},
+		{"missing one event", missingUserPromptSubmit, false},
+		{"tool-use hooks missing the GitHub MCP entry", bashOnlyToolUse, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

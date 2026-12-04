@@ -104,46 +104,25 @@ func (ClaudeCode) WalkUpToRoot(sessionID string) (string, string, error) {
 // ShouldSpawnForInput is unconditional for Claude Code.
 func (ClaudeCode) ShouldSpawnForInput(SessionStart) bool { return true }
 
-// InstallHooks installs all four Confabulous Code hook bundles (sync, PreToolUse,
-// PostToolUse, UserPromptSubmit). Returns the settings.json path.
+// InstallHooks installs every Confabulous Code hook (session start/end,
+// PreToolUse, PostToolUse, UserPromptSubmit) in one settings.json update.
+// Returns the settings.json path.
 func (p ClaudeCode) InstallHooks() (string, error) {
 	settingsPath, err := p.SettingsPath()
 	if err != nil {
 		return "", err
 	}
-	installers := []func(string) error{
-		hookconfig.InstallSyncHooks,
-		hookconfig.InstallPreToolUseHooks,
-		hookconfig.InstallPostToolUseHooks,
-		hookconfig.InstallUserPromptSubmitHook,
-	}
-	for _, install := range installers {
-		if err := install(settingsPath); err != nil {
-			return "", err
-		}
-	}
-	return settingsPath, nil
+	return hookconfig.InstallClaudeHooks(settingsPath)
 }
 
-// UninstallHooks removes all four Confabulous Code hook bundles. Returns the
-// settings.json path even if no hooks were present.
+// UninstallHooks removes every Confabulous Code hook in one settings.json
+// update. Returns the settings.json path even if no hooks were present.
 func (p ClaudeCode) UninstallHooks() (string, error) {
 	settingsPath, err := p.SettingsPath()
 	if err != nil {
 		return "", err
 	}
-	uninstallers := []func(string) error{
-		hookconfig.UninstallSyncHooks,
-		hookconfig.UninstallPreToolUseHooks,
-		hookconfig.UninstallPostToolUseHooks,
-		hookconfig.UninstallUserPromptSubmitHook,
-	}
-	for _, uninstall := range uninstallers {
-		if err := uninstall(settingsPath); err != nil {
-			return "", err
-		}
-	}
-	return settingsPath, nil
+	return hookconfig.UninstallClaudeHooks(settingsPath)
 }
 
 // WriteHookResponse writes a ClaudeHookResponse to w.
@@ -205,30 +184,15 @@ func (p ClaudeCode) DefaultCWD(transcriptPath string) string {
 	return filepath.Dir(transcriptPath)
 }
 
-// IsHooksInstalled reports whether all four Confabulous Code hook bundles for
-// Claude Code are installed. Mirrors InstallHooks: true only when every
-// bundle is present.
+// IsHooksInstalled reports whether every Confabulous Code hook for Claude
+// Code is installed, in every matcher entry it belongs in. Mirrors
+// InstallHooks, so `confab setup` completes a partial install.
 func (p ClaudeCode) IsHooksInstalled() (bool, error) {
 	settingsPath, err := p.SettingsPath()
 	if err != nil {
 		return false, err
 	}
-	checks := []func(string) (bool, error){
-		hookconfig.IsSyncHooksInstalled,
-		hookconfig.IsPreToolUseHooksInstalled,
-		hookconfig.IsPostToolUseHooksInstalled,
-		hookconfig.IsUserPromptSubmitHookInstalled,
-	}
-	for _, check := range checks {
-		ok, err := check(settingsPath)
-		if err != nil {
-			return false, err
-		}
-		if !ok {
-			return false, nil
-		}
-	}
-	return true, nil
+	return hookconfig.IsClaudeHooksInstalled(settingsPath)
 }
 
 // StateDir returns the Claude config/install directory. Precedence:

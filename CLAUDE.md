@@ -112,13 +112,13 @@ OpenCode has **no on-disk transcript file** — session data lives in a local SQ
 
 ## Hook System
 
-Confabulous Code installs four hook bundles in `~/.claude/settings.json` (see `pkg/hookconfig/claude.go`):
+Confabulous Code installs these hooks in `~/.claude/settings.json`, from one spec table (`claudeHooks` in `pkg/hookconfig/claude.go`) and in one settings update per install/uninstall (`hookconfig.InstallClaudeHooks` / `UninstallClaudeHooks` / `IsClaudeHooksInstalled`):
 - `SessionStart` + `SessionEnd`: spawn / signal-shutdown the sync daemon
 - `PreToolUse` (matchers: `Bash`, `mcp__github__create_pull_request`): injects Confab links into git commits and PR creation
 - `PostToolUse` (same matchers): links resulting GitHub artifacts back to the Confabulous Code session
 - `UserPromptSubmit`: re-spawns the daemon if it died between turns
 
-The installed Claude `session-start`/`session-end` command strings now carry an explicit `--provider claude-code` (kata m9mb), matching codex/cursor. Install replaces the confab-named hook in place and uninstall removes only hooks Confabulous Code owns (basename `confab`, or exactly a command this binary writes), so both handle the new shape and old no-flag installs, and a user hook such as `mytool sync start` survives (kata 2jw9). Legacy `confab sync start/stop` hooks read as not installed, so `confab setup` upgrades them. The machine-invoked `confab hook` command keeps a `claude-code` default (`cmd/hook.go`) as a back-compat safety net for installs predating the migration; the user-facing `confab save` command instead **requires** an explicit `--provider` (no claude-code default); `confab list` takes it optionally and covers every detected provider without it (kata dnat).
+The installed Claude `session-start`/`session-end` command strings now carry an explicit `--provider claude-code` (kata m9mb), matching codex/cursor. Install replaces the hook Confabulous Code owns (basename `confab`, or exactly a command this binary writes) in place in each matcher entry, and uninstall removes only owned hooks, so both handle the new shape and old no-flag installs, and a user hook such as `mytool sync start` survives (kata 2jw9). "Installed" means every event's hook in every matcher entry it belongs in: a partial install and legacy `confab sync start/stop` hooks read as not installed, so `confab setup` completes or upgrades them. The machine-invoked `confab hook` command keeps a `claude-code` default (`cmd/hook.go`) as a back-compat safety net for installs predating the migration; the user-facing `confab save` command instead **requires** an explicit `--provider` (no claude-code default); `confab list` takes it optionally and covers every detected provider without it (kata dnat).
 
 The daemon also monitors its parent PID and shuts down if Claude Code exits unexpectedly.
 
