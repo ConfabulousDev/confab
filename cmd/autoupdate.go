@@ -10,10 +10,11 @@ import (
 var autoupdateCmd = &cobra.Command{
 	Use:   "autoupdate",
 	Short: "Manage automatic update behavior",
-	Long: `View or change whether confab automatically checks for and installs updates.
+	Long: `View or change whether Confabulous Code automatically checks for and installs updates.
 
-When enabled (the default), confab checks for updates on session start and
-notifies about available updates on other commands.
+When enabled (the default), Confabulous Code checks for updates on session
+start and notifies about available updates on list, save, status, retro and
+session commands.
 
 Manual updates via 'confab update' are always available regardless of this setting.`,
 	RunE: runAutoupdateStatus,

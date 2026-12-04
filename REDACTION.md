@@ -34,10 +34,13 @@ Custom patterns are added alongside the defaults. Set `use_default_patterns` to 
 
 | Option | Description |
 |--------|-------------|
+| `name` | Label shown in error messages |
 | `pattern` | Regex to match in values |
 | `field_pattern` | Regex to match JSON field names (redacts the field's value) |
 | `type` | Label for the redaction marker (e.g., `[REDACTED:API_KEY]`) |
 | `capture_group` | Redact only this capture group (for partial redaction) |
+
+Each pattern needs `pattern`, `field_pattern`, or both; `field_pattern` alone redacts the field's whole value.
 
 ## Testing
 

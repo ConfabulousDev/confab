@@ -24,7 +24,7 @@ redacted := r.RedactJSONLine(line)                // JSON-aware, one JSONL line
 redacted := r.Redact(plainText)                   // text-only fallback
 ```
 
-- **`NewFromConfig(cfg) (*Redactor, error)`** — Creates redactor from config; errors if a pattern regex doesn't compile. Includes default patterns if `use_default_patterns` is true. Returns `nil` if no patterns (callers must nil-check).
+- **`NewFromConfig(cfg) (*Redactor, error)`** — Creates redactor from config; errors if a pattern regex doesn't compile. Includes default patterns if `use_default_patterns` is true or unset. Returns `nil` if no patterns (callers must nil-check).
 - **`RedactJSONLine(line)`** — Redacts one JSONL line (without its line ending): parses it as JSON, recursively walks the structure, redacts string values, re-serializes. Falls back to text-mode `Redact()` for a line that isn't valid JSON. Callers split the lines: `pkg/sync`'s `FileTracker.ReadChunk` per chunk line, and `cmd/redaction.go` (`confab redaction-test`) streaming a file with no line cap.
 - **`Redact(input)`** — Plain text redaction. Only applies value-based patterns (field-based patterns need JSON context).
 
@@ -49,7 +49,7 @@ redacted := r.Redact(plainText)                   // text-only fallback
 
 **Patterns defined in config, not redactor.** Default patterns live in `pkg/config/upload.go` because they're part of the user-facing configuration system. The redactor is a pure engine that takes compiled patterns as input. This separation allows custom patterns to be added via config without modifying the engine.
 
-**`NewFromConfig` returns nil when empty.** Callers that receive nil skip redaction entirely, which is the correct behavior when redaction is disabled or has no patterns.
+**`NewFromConfig` returns nil for a nil config or no patterns.** Callers that receive nil skip redaction entirely. It does not check `Enabled`; callers do (the `pkg/sync` engine), and `confab redaction-test` deliberately builds one even when redaction is disabled.
 
 ## Testing
 

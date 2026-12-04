@@ -25,31 +25,35 @@ Internal packages for the Confabulous Code CLI. Each package has its own README 
 ## Dependency Map
 
 ```
-cmd/  (uses all packages)
+main (repo root) ── cmd, http (user agent)
+
+cmd/  (uses every non-test package)
  │
- ├── daemon ──── sync ──┬── http ──── config, logger
- │                      ├── redactor ── config
- │                      ├── provider ──┬── hookconfig ── config, logger
- │                      │              └── config, pathcanon, types, logger
- │                      ├── git ── types
- │                      └── config ── pathcanon, logger
+ ├── daemon ──┬── sync ──┬── provider ──┬── hookconfig ── config, logger
+ │            │          │              └── config, confabpath, pathcanon, types, logger
+ │            │          ├── http ── config, logger
+ │            │          ├── redactor ── config
+ │            │          ├── git ── types
+ │            │          └── config, types, logger
+ │            └── provider, http, config, confabpath, logger
  │
- ├── config
+ ├── config ── confabpath, pathcanon, logger
  ├── provider
  ├── hookconfig
  ├── sync
  ├── http
  ├── redactor
  ├── git
- └── logger
+ ├── logger ── confabpath
+ └── confabpath, pathcanon, types
 
 Test-only:
   backendtest  (used by sync, daemon, cmd test files)
-  codextest    (used by provider, sync, daemon, cmd test files)
+  codextest    (used by provider, sync, daemon, cmd test files; imports provider)
   opencodetest (used by provider, sync, daemon, cmd test files)
 
 Leaf packages (no confab dependencies):
-  types, confabpath, pathcanon
+  types, confabpath, pathcanon, backendtest, opencodetest
   git (uses types only)
   logger (uses confabpath only)
 ```
@@ -74,7 +78,8 @@ Claude Code / Codex / Cursor writes transcript; OpenCode writes to its SQLite DB
         │
         ▼
   provider (pkg/provider) extracts agent IDs + metadata
-  (Claude agent-IDs from transcript content; Codex uses SQLite tree)
+  (Claude agent-IDs from transcript content + workflow dirs; Codex and
+   OpenCode walk their SQLite trees; Cursor scans its subagents dir)
         │
         ▼
   redactor (pkg/redactor) redacts sensitive data
@@ -91,7 +96,7 @@ Claude Code / Codex / Cursor writes transcript; OpenCode writes to its SQLite DB
 - **`types`, `confabpath`, `pathcanon`** are leaf packages — no confab imports; `git` imports only `types`. Any package can depend on them.
 - **`logger`** depends only on `confabpath` (for the default log dir) and is otherwise leaf-like. `pkg/config` already depends on `pkg/logger`, so `pkg/logger` must NOT import `pkg/config` — startup wiring that needs both (applying `log_level`) lives in `cmd/root.go`.
 - **`logger`** is accessed as a singleton — no need to pass it around.
-- **Mid-level packages** (`config`, `http`, `redactor`, `provider`) depend on leaves and each other but not on `daemon` or `sync`.
-- **`sync`** depends on mid-level packages. `daemon` depends on `sync`.
+- **Mid-level packages** (`config`, `hookconfig`, `http`, `redactor`, `provider`) depend on leaves and each other but not on `daemon` or `sync`.
+- **`sync`** depends on mid-level packages. `daemon` depends on `sync` and on mid-level packages directly.
 - **`cmd/`** depends on everything. It's the only package that imports `daemon`.
 - Dependencies flow **downward only**. If you need to add an upward dependency, you have a design problem — use an interface or move the shared type to `types`.

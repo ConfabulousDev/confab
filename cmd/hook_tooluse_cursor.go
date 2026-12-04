@@ -149,10 +149,9 @@ func writeCursorToolUseResponse(w io.Writer, permission string, updatedInput map
 }
 
 // handlePostToolUseCursor handles Cursor postToolUse events: link the resulting
-// GitHub commit / PR back to the session via linkShellResult. The raw shell
-// output rides on tool_output.output (a JSON object {output, exitCode}): the PR
-// URL is extracted from the output text, and a commit/push is linked only on a
-// zero exit. For a commit the full SHA is re-derived from the repo (git
+// GitHub commit / PR back to the session via linkShellResult. tool_output is a
+// JSON object {output, exitCode}: the PR URL is extracted from output, and a
+// commit/push is linked only on a zero exit. For a commit the full SHA is re-derived from the repo (git
 // rev-parse), mirroring Claude/Codex, rather than taken from the abbreviated
 // SHA in the output line.
 func handlePostToolUseCursor(p provider.Provider, r io.Reader) error {

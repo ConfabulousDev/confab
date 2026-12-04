@@ -27,22 +27,23 @@ spawn ──> waitForTranscript (poll 2s, timeout 60s)
          sync loop ◄──────────────────┐
            │                          │
            ├── sync_disabled? → exit  │
+           ├── backendSyncEnabled?    │  (OpenCode: materialized file exists)
            ├── tryInit (lazy auth)    │
            ├── SyncAll (engine)       │
            └── sleep(interval+jitter)─┘
               │
-              ▼ (SIGTERM/SIGINT / parent dead via monitorParent / context cancel)
+              ▼ (SIGTERM/SIGINT / parent dead via monitorParent / 3 consecutive 404s / context cancel)
          shutdown
+           ├── stop OpenCode collectors (root + children, ≤2s)
            ├── read inbox events (SessionEnd payload)
            ├── final sync (with 30s timeout)
-           ├── send session_end event
-           ├── delete state file
-           └── delete inbox file
+           │     └── send session_end event (only if the final sync ran)
+           └── delete inbox + state file (DeleteWithInbox)
 ```
 
 ## Key Types
 
-- **`Config`** — Daemon configuration: external ID, transcript path, CWD, parent PID, sync interval/jitter
+- **`Config`** — Daemon configuration: provider, external ID, transcript path, CWD, config dir, model (Cursor), parent PID, sync interval/jitter
 - **`Daemon`** — Runtime state: engine, parent-death channel, consecutive error counter
 - **`State`** — Persisted to disk: external ID, paths, PIDs, start time, backend session ID
 
@@ -50,7 +51,7 @@ spawn ──> waitForTranscript (poll 2s, timeout 60s)
 
 **Adding daemon behavior during sync:** Hook into the sync loop in `Run()`. New behavior should go after the `tryInit()` / `engine.SyncAll()` calls. Follow the existing error handling pattern — log errors, don't crash.
 
-**Adding a new inbox event type:** Add the type string constant. `writeInboxEvent()` and `readInboxEvents()` are generic — they serialize/deserialize the unexported `inboxEvent` struct (`type`, `timestamp`, `hook_input` carrying a `*provider.SessionEndEvent`). Its tags are a cross-binary wire contract (an old daemon may read a new hook's line after an auto-update), pinned by the inbox compat tests in `daemon_test.go`. Handle the new type in `shutdown()` where inbox events are processed.
+**Adding a new inbox event type:** Event types are raw strings (today only `"session_end"`, written by `StopDaemonForProvider` and matched in `shutdown()`). `writeInboxEvent()` and `readInboxEvents()` take any type string and serialize/deserialize the unexported `inboxEvent` struct (`type`, `timestamp`, `hook_input` typed `*provider.SessionEndEvent`), so a new payload shape needs a new `omitempty` field. Its tags are a cross-binary wire contract (an old daemon may read a new hook's line after an auto-update), pinned by the inbox compat tests in `daemon_test.go`. Handle the new type in `shutdown()` where inbox events are processed.
 
 **Adding new state fields:** Add to the `State` struct in `state.go`. The state is JSON-serialized, so new fields are backwards-compatible with `omitempty`.
 
@@ -117,6 +118,6 @@ Shutdown's final sync only runs once the daemon has initialised with the backend
 
 ## Dependencies
 
-**Uses:** `pkg/sync`, `pkg/provider`, `pkg/config`, `pkg/confabpath`, `pkg/http`, `pkg/types`, `pkg/logger`
+**Uses:** `pkg/sync`, `pkg/provider`, `pkg/config`, `pkg/confabpath`, `pkg/http`, `pkg/logger`
 
-**Used by:** `cmd/` (spawn, sync start/stop, status)
+**Used by:** `cmd/` (session-start/end hooks and their `sync start`/`stop` aliases, spawn, `sync status`, `disable`/`uninstall`, pre-tool-use state lookup)

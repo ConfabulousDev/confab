@@ -6,7 +6,7 @@ Extracts git repository information from the working directory or from transcrip
 
 | File | Role |
 |------|------|
-| `git.go` | Live git commands (`DetectGitInfo`, `RemoteInfo`, `GetHeadSHA`, `GetRepoURL`, `ToGitHubURL`) |
+| `git.go` | Live git commands (`DetectGitInfo`, `RemoteInfo`, `GetHeadSHA`, `GetRepoURL`, `ToGitHubURL`) and transcript extraction (`ExtractGitInfoFromTranscript`) |
 
 ## Key API
 
@@ -25,7 +25,7 @@ Extracts git repository information from the working directory or from transcrip
 
 ## Invariants
 
-- **All git command arguments must be hardcoded string literals or values derived from git's own output / local config.** Never pass arbitrary user input directly to `gitCommand()`. `exec.Command` doesn't invoke a shell, so injection isn't possible per se, but unvalidated args can confuse git or surface unexpected files (`--exec` style flags). Callers that need to inject a value (e.g., `DetectTrackingRemote` substituting a branch name) must source it from a trusted local channel.
+- **All git command arguments must be hardcoded string literals or values derived from git's own output / local config.** Never pass arbitrary user input directly to `gitCommand()`. `exec.Command` doesn't invoke a shell, so injection isn't possible per se, but unvalidated args can confuse git or surface unexpected files (`--exec` style flags). Values from outside (the transcript's `gitBranch`, passed to `DetectTrackingRemote`) may only be embedded inside a fixed argument such as `branch.<b>.remote`, never passed as a standalone argument.
 - **`DetectGitInfo` returns nil, not error, when not in a git repo.** Callers check for nil, not err. Being outside a git repo is normal (not an error condition).
 - **`RemoteInfo` / `DetectTrackingRemote` / `DetectBranch` are silent best-effort.** Return zero values on any error (including not-a-repo); no logs even at debug level. Callers can plug them into chains without nil-checking each individually.
 - **Two extraction paths exist intentionally.** Live git commands (`DetectGitInfo`) work when the repo is available. Transcript parsing (`ExtractGitInfoFromTranscript`) works when replaying sessions where the repo may be gone. Don't merge these — they serve different lifecycle phases.

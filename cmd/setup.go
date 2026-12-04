@@ -18,8 +18,8 @@ var (
 
 var setupCmd = &cobra.Command{
 	Use:   "setup",
-	Short: "Set up confab (login + install hooks)",
-	Long: `Complete setup for confab in one command.
+	Short: "Set up Confabulous Code (login + hooks + skills)",
+	Long: `Complete setup for Confabulous Code in one command.
 
 This command:
 1. Authenticates with the backend (if not already logged in)

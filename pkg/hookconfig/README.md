@@ -10,7 +10,7 @@ Before CF-396 (Phase 2), hook install logic lived in `pkg/config` (Claude side) 
 
 1. **Symmetry.** Claude and Codex install logic does the same job — atomic update of confab's own entries in a settings file. Putting them next to each other keeps the patterns aligned.
 2. **Provider methods stayed thin.** With install code out of the provider package, `claude.go` and `codex.go` shrank to paths + interface methods that delegate. No 300-line install routines hiding in a "provider" file.
-3. **Circular imports.** `pkg/provider` already imports `pkg/config` for path constants; if `pkg/config` had imported `pkg/provider` for the hook command shape, the cycle would have blocked CF-396. Moving install logic out of `pkg/config` resolves that cycle once and for all.
+3. **Circular imports.** `pkg/provider` already imports `pkg/config`; if `pkg/config` had imported `pkg/provider` for the hook command shape, the cycle would have blocked CF-396. Moving install logic out of `pkg/config` resolves that cycle once and for all.
 
 ## Files
 
@@ -104,9 +104,9 @@ Cursor's `hooks.json` is plain JSON (`{"version":1,"hooks":{"<event>":[{"command
 ## Dependencies
 
 - `pkg/config` — for `ReadFileIfExists` (every settings/config read: a missing file is not an error), `WriteFileAtomic` (Codex, Cursor), `GetBinaryPath` (Claude and Codex resolve it through `BinaryPath`, Cursor directly) and the tool-name constants (Claude's matchers, Cursor's `ToolNameCursorShell` matcher).
-- `pkg/logger` — Claude side logs install/uninstall events.
+- `pkg/logger` — Debug lines for malformed Claude settings entries; Warn for Codex edit notices.
 - `github.com/pelletier/go-toml/v2` — Codex TOML parsing; its `unstable` package provides the byte spans the Codex editor works on.
 
 ## Used By
 
-`pkg/provider/claude.go`, `pkg/provider/codex.go`, and `pkg/provider/cursor.go` (not `opencode.go` — it manages its own plugin file). No other non-test code imports this directly — `cmd/` routes through the `Provider` interface (`Codex` also exposes refresh through the optional `provider.HookRefresher`). Tests in `cmd` and `pkg/provider` import it to pin `BinaryPath`.
+`pkg/provider/claude.go`, `pkg/provider/codex.go`, and `pkg/provider/cursor.go` (not `opencode.go` — it manages its own plugin file). Otherwise only `cmd/uninstall.go` imports it directly (for `ListBackups`); `cmd/` routes through the `Provider` interface (`Codex` also exposes refresh through the optional `provider.HookRefresher`). Tests in `cmd` and `pkg/provider` import it to pin `BinaryPath`.

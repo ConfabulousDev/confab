@@ -109,10 +109,10 @@ See [Redaction](REDACTION.md) for configuration details.
 
 ## Codex
 
-Confabulous Code supports Codex alongside Claude Code. `confab setup` detects `codex` on `PATH` and wires Codex hooks automatically. Use `--provider codex` to configure only Codex.
+Confabulous Code supports Codex alongside Claude Code. `confab setup` detects Codex (`codex` on `PATH` or `~/.codex` present) and wires Codex hooks automatically. Use `--provider codex` to configure only Codex.
 
 ```bash
-# Auto-detect: installs hooks for every provider CLI on PATH
+# Auto-detect: wires every detected provider
 confab setup --backend-url https://confab.yourcompany.com
 
 # Codex-only (explicit override)
@@ -135,17 +135,17 @@ Codex stores rollouts under `~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl`
 
 ## OpenCode
 
-Confabulous Code supports OpenCode alongside Claude Code and Codex. `confab setup` detects `opencode` on `PATH` and wires it automatically. Use `--provider opencode` to configure only OpenCode.
+Confabulous Code supports OpenCode alongside Claude Code and Codex. `confab setup` detects OpenCode (`opencode` on `PATH` or `~/.config/opencode` present) and wires it automatically. Use `--provider opencode` to configure only OpenCode.
 
 ```bash
-# Auto-detect: wires every provider CLI on PATH
+# Auto-detect: wires every detected provider
 confab setup --backend-url https://confab.yourcompany.com
 
 # OpenCode-only (explicit override)
 confab setup --provider opencode --backend-url https://confab.yourcompany.com
 ```
 
-OpenCode has no on-disk transcript file — session data lives in a local SQLite database (`~/.local/share/opencode/opencode.db`). Confabulous Code does not edit OpenCode's config; instead `setup` installs a small TypeScript plugin into `~/.config/opencode/plugins/` that starts and stops the sync daemon on session lifecycle events. The daemon reads the SQLite database, materializes each session into a local transcript file, and uploads it through the same incremental, redacted pipeline as the other providers.
+OpenCode has no on-disk transcript file — session data lives in a local SQLite database (`~/.local/share/opencode/opencode.db`, or under `$XDG_DATA_HOME`). Confabulous Code does not edit OpenCode's config; instead `setup` installs a small TypeScript plugin into `~/.config/opencode/plugins/` that starts and stops the sync daemon on session lifecycle events. The daemon reads the SQLite database, materializes each session into a local transcript file, and uploads it through the same incremental, redacted pipeline as the other providers.
 
 ### Caveats
 
@@ -197,7 +197,7 @@ This stops every running sync daemon, turns automatic sync off, and removes Conf
 | `CONFAB_CODEX_DIR` | `~/.codex` | Override the Codex state directory |
 | `CONFAB_CODEX_STATE_DB` | highest-numbered `~/.codex/state_*.sqlite` | Override the Codex SQLite state database location |
 | `CONFAB_OPENCODE_CONFIG_DIR` | `~/.config/opencode` | Override the OpenCode config directory (plugin + skills) |
-| `CONFAB_OPENCODE_DB` | `~/.local/share/opencode/opencode.db` | Override the OpenCode SQLite database location |
+| `CONFAB_OPENCODE_DB` | `$XDG_DATA_HOME/opencode/opencode.db`, else `~/.local/share/opencode/opencode.db` | Override the OpenCode SQLite database location |
 | `CONFAB_CURSOR_DIR` | `~/.cursor` | Override the Cursor state directory (hooks + skills + transcripts) |
 | `CONFAB_CONFIG_PATH` | `~/.confab/config.json` | Config file location |
 | `CONFAB_LOG_DIR` | `~/.confab/logs` | Log directory |

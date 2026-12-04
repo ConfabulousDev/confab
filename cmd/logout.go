@@ -10,9 +10,11 @@ import (
 
 var logoutCmd = &cobra.Command{
 	Use:   "logout",
-	Short: "Clear API key and disable sync",
-	Long:  `Removes the stored API key and disables sync.`,
-	RunE:  runLogout,
+	Short: "Remove the stored API key",
+	Long: `Removes the top-level stored API key, so uploads to the default backend
+stop authenticating. Per-config-dir bindings are kept; use 'confab disable'
+to stop syncing.`,
+	RunE: runLogout,
 }
 
 func runLogout(cmd *cobra.Command, args []string) error {

@@ -18,7 +18,7 @@ Hook install/uninstall logic, including the Claude `settings.json` read/atomic-u
 ## Config and Skills
 
 ### Confabulous Code config (`~/.confab/config.json`)
-Managed by `upload.go`. Contains backend URL, API key, log level, auto-update flag, and redaction settings. This is Confabulous Code's own config — we control the schema entirely. (Claude Code's `settings.json`, which Claude Code owns, is read and updated by `pkg/hookconfig`.)
+Managed by `upload.go`. Contains backend URL, API key, log level, auto-update flag, redaction settings, the global `sync_disabled` flag, and per-config-dir `bindings`. This is Confabulous Code's own config — we control the schema entirely. (Claude Code's `settings.json`, which Claude Code owns, is read and updated by `pkg/hookconfig`.)
 
 ### Bundled provider skills
 Managed by `bundled_skills.go` and `skill_retro.go` (and future `skill_*.go` files). Skills are standalone `SKILL.md` files installed by provider clients into their local skill layouts: Claude uses `~/.claude/skills/<name>/SKILL.md`; Codex uses `~/.codex/skills/<name>/SKILL.md`; OpenCode uses `~/.config/opencode/skills/<name>/SKILL.md`; Cursor uses `~/.cursor/skills/<name>/SKILL.md`.
@@ -38,7 +38,7 @@ Skills use **lazy disclosure** (kata 9298). The installed `SKILL.md` is a short 
 
 ### Adding a new Confabulous Code config field
 1. Add the field to `UploadConfig` in `upload.go`
-2. Add validation in `SaveUploadConfig()` if needed
+2. Add validation in `(*UploadConfig).Validate()` (called by `SaveUploadConfig()`) if needed
 3. Update the setup flow in `cmd/setup.go` to prompt for / set the field
 
 ### Adding a new hook type
@@ -55,7 +55,7 @@ Hook install/uninstall lives in `pkg/hookconfig` — see that package's README. 
 - **A missing file is not an unreadable one.** Readers that treat "no file" as defaults use `ReadFileIfExists`, which reports only `fs.ErrNotExist` as missing; every other read error is returned, so a caller never overwrites a file it could not read.
 - **Config file permissions:** `0600` for `~/.confab/config.json` (contains API key).
 - **Directory permissions:** `0700` for `~/.confab/` created by Confabulous Code. Restrictive permissions prevent other users on shared systems from reading config or API keys.
-- **`GetDefaultRedactionPatterns()` pattern order matters.** More specific patterns (e.g., `sk-ant-api03-...`) must come before general ones (e.g., field-name-based patterns) to avoid partial matches.
+- **`GetDefaultRedactionPatterns()` order matters among value-based patterns.** More specific value patterns (e.g., `sk-ant-api03-...`) must come before general ones to avoid partial matches. Field-based patterns run in their own first pass, so their position does not matter.
 
 ## Design Decisions
 
@@ -74,4 +74,4 @@ Tests cover config validation, bindings, `ReadFileIfExists`, and bundled skill i
 
 **Uses:** `pkg/confabpath` (`~/.confab` path-builder for `getConfigPath`), `pkg/pathcanon` (binding keys, the dir baked into skill stubs), `pkg/logger`. This package cannot import `pkg/provider` (`pkg/provider` imports `pkg/hookconfig`, which imports `pkg/config`), which is why the `SkillProvider*` names are copies.
 
-**Used by:** `cmd/` (setup, login, hooks, status), `pkg/daemon/` (state dir), `pkg/hookconfig/` (`ReadFileIfExists`, `WriteFileAtomic`, `GetBinaryPath`, tool-name constants), `pkg/http/` (upload config), `pkg/provider/` (provider paths, skills install), `pkg/redactor/` (redaction patterns), `pkg/sync/` (upload config)
+**Used by:** `cmd/` (setup, login, hooks, status), `pkg/daemon/` (binding auth, `sync_disabled`), `pkg/hookconfig/` (`ReadFileIfExists`, `WriteFileAtomic`, `GetBinaryPath`, tool-name constants), `pkg/http/` (upload config), `pkg/provider/` (bindings, skills install), `pkg/redactor/` (redaction patterns), `pkg/sync/` (upload config)

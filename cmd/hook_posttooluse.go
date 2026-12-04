@@ -34,8 +34,8 @@ session.
 
 For all other tool calls, exits silently (code 0).
 
-This command is typically invoked by the provider runtime (Claude Code or
-Codex), not directly by users. Provider is selected via --provider.`,
+This command is typically invoked by the provider runtime (Claude Code,
+Codex or Cursor), not directly by users. Provider is selected via --provider.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return handlePostToolUse(os.Stdin, os.Stdout)
 	},
